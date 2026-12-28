@@ -130,7 +130,15 @@
     return String(r);
   }
   function ballCls(b) { return b.w ? 'w' : (b.ex ? 'x' : (b.bat === 4 ? 'r4' : b.bat === 6 ? 'r6' : '')); }
-  function ballsHtml(list) { return '<div class="balls">' + list.map(function (b) { return '<span class="b ' + ballCls(b) + '">' + esc(ballLabel(b)) + '</span>'; }).join('') + '</div>'; }
+  function ballsHtml(list, limit) {
+    var legal = 0, parts = [];
+    list.forEach(function (b) {
+      parts.push({ ball: true, h: '<span class="b ' + ballCls(b) + '">' + esc(ballLabel(b)) + '</span>' });
+      if (E.isLegal(b)) { legal++; if (legal % E.BPO === 0) parts.push({ ball: false, h: '<span class="sep">|</span>' }); }
+    });
+    if (limit) { var n = 0, i = parts.length; while (i > 0 && n < limit) { i--; if (parts[i].ball) n++; } parts = parts.slice(i); }
+    return '<div class="balls">' + parts.map(function (p) { return p.h; }).join('') + '</div>';
+  }
   function opt(list, sel, ph) {
     return '<option value="">' + esc(ph || 'Select') + '</option>' + list.map(function (p) { return '<option value="' + esc(p.id) + '"' + (p.id === sel ? ' selected' : '') + '>' + esc(p.name) + '</option>'; }).join('');
   }
@@ -161,7 +169,7 @@
       if (rows) h += '<table><tr><th>Batter</th><th class="n">R</th><th class="n">B</th></tr>' + rows + '</table>';
       var bw = cur.balls.length ? cur.balls[cur.balls.length - 1].bw : null;
       if (bw && cur.bowlers[bw]) { var x = cur.bowlers[bw]; h += '<p class="muted">Bowler: <b>' + esc(pname(bw)) + '</b> ' + E.fmtOvers(x.balls) + '-' + x.runs + '-' + x.wkts + '</p>'; }
-      h += ballsHtml(cur.balls.slice(-8));
+      h += ballsHtml(cur.balls, 8);
     }
     h += '<p><a class="btn alt" href="#matches" data-act="open" data-id="' + esc(m.id) + '">Full scorecard</a></p></div>';
     return h;
@@ -327,14 +335,13 @@
     var all = allPlayers(), batXI = plist(d.bat, xiOf(m, d.bat)), bowlXI = plist(d.bowl, xiOf(m, d.bowl));
     var h = '<div class="card"><div class="row" style="justify-content:space-between"><b>' + esc(tname(d.bat)) + ' batting · Innings ' + st.inn + '</b><span class="pill live">LIVE</span></div><div class="big">' + esc(scoreStr(cur)) + ' <span class="muted" style="font-size:18px;font-family:system-ui">(' + cur.overs + ' / ' + E.OVERS + ' ov)</span></div>';
     h += st.inn === 2 ? '<p><b>Target ' + st.target + ' · need ' + Math.max(0, st.target - st.s2.runs) + ' from ' + (E.MAXB - st.s2.legal) + ' balls</b></p>' : '';
-    h += '<p><b>' + esc(rrLine(st, st.inn)) + '</b></p>' + ballsHtml(cur.balls.slice(-12)) + '</div>';
+    h += '<p><b>' + esc(rrLine(st, st.inn)) + '</b></p>' + ballsHtml(cur.balls, 14) + '</div>';
     if (st.done) return h + finishPanel(m, st);
     if (st.inn === 2 && !st.s2.balls.length) h += '<div class="card"><b>Innings 1 complete: ' + esc(scoreStr(st.s1)) + '.</b> Target ' + st.target + '. Choose the openers and bowler to start the chase.</div>';
     var outIds = {}; Object.keys(cur.batters).forEach(function (id) { if (cur.batters[id].out) outIds[id] = 1; });
     var batOpts = batXI.filter(function (p) { return !outIds[p.id]; });
-    var used = {}; cur.border.forEach(function (id) { if (cur.bowlers[id].balls >= E.BPO) used[id] = 1; });
-    var bowlOpts = bowlXI.filter(function (p) { return !used[p.id]; });
-    h += '<div class="card"><div class="row"><div><label>Striker</label><select id="selS">' + opt(batOpts.filter(function (p) { return p.id !== n; }), s, 'Select') + '</select></div><div><label>Non-striker</label><select id="selN">' + opt(batOpts.filter(function (p) { return p.id !== s; }), n, 'Select') + '</select></div></div><label>Bowler (max 1 over each)</label><select id="selB">' + opt(bowlOpts, bw, 'Select bowler') + '</select>';
+    var bowlOpts = bowlXI;
+    h += '<div class="card"><div class="row"><div><label>Striker</label><select id="selS">' + opt(batOpts.filter(function (p) { return p.id !== n; }), s, 'Select') + '</select></div><div><label>Non-striker</label><select id="selN">' + opt(batOpts.filter(function (p) { return p.id !== s; }), n, 'Select') + '</select></div></div><label>Bowler</label><select id="selB">' + opt(bowlOpts, bw, 'Select bowler') + '</select>';
     var ex = UI.ex;
     var hint = ex === 'wd' ? 'Wide: tap extra runs run (0 for a plain wide)' : ex === 'nb' ? 'No-ball: tap runs off the bat' : ex === 'b' ? 'Bye: tap runs' : ex === 'lb' ? 'Leg bye: tap runs' : 'Tap runs scored';
     h += '<p class="muted" style="margin-top:10px">' + hint + '</p><div class="pad">';

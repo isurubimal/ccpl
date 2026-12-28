@@ -60,3 +60,5 @@ footer.stream .btn{background:var(--orange);color:#1b1100}
 footer.stream small{color:#aebbd6;display:block}
 .chk{display:flex;gap:8px;align-items:center;font-weight:400;color:var(--ink);margin:2px 0}.chk input{width:auto}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+
+.sep{align-self:center;font-weight:700;font-size:20px;color:var(--mut);padding:0 2px}
