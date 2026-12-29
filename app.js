@@ -9,7 +9,7 @@
   var DRAFT = {};
   var DRAW_SECS = 60;
   var S = { teams: {}, matches: {}, config: {}, draw: null, loaded: { teams: false, matches: false, config: false }, mode: 'local' };
-  var UI = { drawTeam: null, turn: null, route: 'live', openMatch: null, scoreMatch: null, sel: null, ex: null, modal: null, undoArm: false, nrArm: false, resetArm: false };
+  var UI = { player: null, pq: '', pteam: '', psort: 'runs', drawTeam: null, turn: null, route: 'live', openMatch: null, scoreMatch: null, sel: null, ex: null, modal: null, undoArm: false, nrArm: false, resetArm: false };
   var db = null, loadTimer = null;
 
   /* ---------- fixtures ---------- */
@@ -130,12 +130,13 @@
     if (r.type === 'tie') return 'Match tied';
     var w = r.text; return tname(w.team) + ' won by ' + w.n + ' ' + w.unit + (w.n === 1 ? '' : 's');
   }
-  function rr(runs, legal) { return legal ? (runs * 6 / legal) : 0; }
+  function rr(runs, legal, bpo) { return legal ? (runs * (bpo || 6) / legal) : 0; }
   function rrLine(st, inn) {
     var s = inn === 1 ? st.s1 : st.s2, out = [];
-    out.push('CRR ' + rr(s.runs, s.legal).toFixed(2));
-    if (inn === 1) { if (s.legal && s.legal < E.MAXB) out.push('Projected ' + Math.round(rr(s.runs, s.legal) * E.OVERS)); }
-    else { var left = E.MAXB - s.legal, need = st.target - s.runs; if (need > 0 && left > 0) out.push('RRR ' + (need * 6 / left).toFixed(2)); }
+    var bp = st.cfg.bpo;
+    out.push('CRR ' + rr(s.runs, s.legal, bp).toFixed(2));
+    if (inn === 1) { if (s.legal && s.legal < st.cfg.max1) out.push('Projected ' + Math.round(rr(s.runs, s.legal, bp) * st.cfg.ov1)); }
+    else { var left = st.cfg.max2 - s.legal, need = st.target - s.runs; if (need > 0 && left > 0) out.push('RRR ' + (need * bp / left).toFixed(2)); }
     return out.join(' · ');
   }
   function scoreStr(s) { return s.runs + '/' + s.wkts; }
@@ -147,11 +148,11 @@
     return String(r);
   }
   function ballCls(b) { return b.w ? 'w' : (b.ex ? 'x' : (b.bat === 4 ? 'r4' : b.bat === 6 ? 'r6' : '')); }
-  function ballsHtml(list, limit) {
+  function ballsHtml(list, limit, bpo) {
     var legal = 0, parts = [];
     list.forEach(function (b) {
       parts.push({ ball: true, h: '<span class="b ' + ballCls(b) + '">' + esc(ballLabel(b)) + '</span>' });
-      if (E.isLegal(b)) { legal++; if (legal % E.BPO === 0) parts.push({ ball: false, h: '<span class="sep">|</span>' }); }
+      if (E.isLegal(b)) { legal++; if (legal % (bpo || E.BPO) === 0) parts.push({ ball: false, h: '<span class="sep">|</span>' }); }
     });
     if (limit) { var n = 0, i = parts.length; while (i > 0 && n < limit) { i--; if (parts[i].ball) n++; } parts = parts.slice(i); }
     return '<div class="balls">' + parts.map(function (p) { return p.h; }).join('') + '</div>';
@@ -162,7 +163,7 @@
   function plist(team, ids) { var all = allPlayers(); return (ids || (T(team).players || []).map(function (p) { return p.id; })).map(function (id) { return all[id] || { id: id, name: id }; }); }
 
   /* ---------- views ---------- */
-  var ROUTES = [['live', 'Live'], ['matches', 'Matches'], ['table', 'Points table'], ['draw', 'Team draw'], ['stats', 'Awards & stats'], ['teams', 'Teams'], ['scoring', 'Scorer'], ['admin', 'Admin']];
+  var ROUTES = [['live', 'Live'], ['matches', 'Matches'], ['table', 'Points table'], ['draw', 'Team draw'], ['stats', 'Awards & stats'], ['players', 'Players'], ['teams', 'Teams'], ['scoring', 'Scorer'], ['admin', 'Admin']];
   function renderNav() { $('#nav').innerHTML = ROUTES.map(function (r) { return '<a href="#' + r[0] + '" class="' + (UI.route === r[0] ? 'on' : '') + '">' + r[1] + '</a>'; }).join(''); }
   function renderStream() {
     var c = S.config || {}, url = /^https:\/\//.test(c.streamUrl || '') ? c.streamUrl : '';
@@ -178,15 +179,15 @@
     var h = '<div class="card"><div class="row" style="justify-content:space-between"><span class="pill ' + (m.status === 'live' ? 'live' : 'done') + '">' + (m.status === 'live' ? 'LIVE' : 'RESULT') + '</span><span class="muted">' + esc(m.id) + ' · ' + esc(m.stage) + ' · Start ' + esc(startAt(m)) + '</span></div>';
     h += '<div class="vs">' + teamBlock(m.teamA, m.teamA === m.bat1 ? st.s1 : st.s2, true) + '</div><div class="vs">' + teamBlock(m.teamB, m.teamB === m.bat1 ? st.s1 : st.s2, true) + '</div>';
     if (st.done) h += '<p><b>' + esc(m.status === 'done' ? resText(m.result) || fmtResult(st, m) : fmtResult(st, m)) + '</b></p>';
-    else if (st.inn === 2) h += '<p><b>' + esc(tname(bat)) + ' need ' + (st.target - st.s2.runs) + ' runs from ' + (E.MAXB - st.s2.legal) + ' balls</b></p>';
+    else if (st.inn === 2) h += '<p><b>' + esc(tname(bat)) + ' need ' + (st.target - st.s2.runs) + ' runs from ' + (st.cfg.max2 - st.s2.legal) + ' balls</b></p>';
     else h += '<p class="muted">' + esc(tname(bat)) + ' batting first</p>';
     if (!st.done && cur.legal) h += '<p><b>' + esc(rrLine(st, st.inn)) + '</b></p>';
     if (!st.done) {
       var rows = [pos.s, pos.n].filter(Boolean).map(function (id) { var b = cur.batters[id] || { runs: 0, balls: 0 }; return '<tr><td>' + esc(pname(id)) + (id === pos.s ? ' *' : '') + '</td><td class="n">' + b.runs + '</td><td class="n">' + b.balls + '</td></tr>'; }).join('');
       if (rows) h += '<table><tr><th>Batter</th><th class="n">R</th><th class="n">B</th></tr>' + rows + '</table>';
       var bw = cur.balls.length ? cur.balls[cur.balls.length - 1].bw : null;
-      if (bw && cur.bowlers[bw]) { var x = cur.bowlers[bw]; h += '<p class="muted">Bowler: <b>' + esc(pname(bw)) + '</b> ' + E.fmtOvers(x.balls) + '-' + x.runs + '-' + x.wkts + '</p>'; }
-      h += ballsHtml(cur.balls, 8);
+      if (bw && cur.bowlers[bw]) { var x = cur.bowlers[bw]; h += '<p class="muted">Bowler: <b>' + esc(pname(bw)) + '</b> ' + E.fmtOvers(x.balls, st.cfg.bpo) + '-' + x.runs + '-' + x.wkts + '</p>'; }
+      h += ballsHtml(cur.balls, 8, st.cfg.bpo);
     }
     h += '<p><a class="btn alt" href="#matches" data-act="open" data-id="' + esc(m.id) + '">Full scorecard</a></p></div>';
     return h;
@@ -205,6 +206,12 @@
     h += '<h2>Tournament leaders</h2>' + awardCards(lead);
     return h;
   }
+  function cfgText(m) {
+    var c = E.cfgOf(m), t = '';
+    if (c.bpo !== 6 || c.ov1 !== 5 || c.ov2 !== 5) t = ' · ' + c.ov1 + (c.ov2 !== c.ov1 ? ' / ' + c.ov2 : '') + ' overs, ' + c.bpo + ' balls per over';
+    if (m.target) t += ' · revised target ' + m.target;
+    return t;
+  }
   function startAt(m) { var mins = 420 + 55 * ((m.no || 1) - 1); return (mins >= 1440 ? 'Sun 7 Feb ' : 'Sat 6 Feb ') + String(m.slot || '').split(' – ')[0]; }
   function matchTitle(m) { var r = resolved(m); return r ? tname(r.a) + ' v ' + tname(r.b) : (m.rule || 'Teams to be decided'); }
   function viewMatches() {
@@ -218,28 +225,28 @@
   function inningsCard(m, st, inn) {
     var s = inn === 1 ? st.s1 : st.s2, bat = inn === 1 ? m.bat1 : (m.bat1 === m.teamA ? m.teamB : m.teamA);
     if (!s.balls.length) return '';
-    var h = '<div class="card"><h3>' + esc(tname(bat)) + ' · ' + esc(scoreStr(s)) + ' (' + s.overs + ' ov) · RR ' + rr(s.runs, s.legal).toFixed(2) + '</h3><div class="scroll"><table><tr><th>Batter</th><th></th><th class="n">R</th><th class="n">B</th><th class="n">4s</th><th class="n">6s</th><th class="n">SR</th></tr>';
+    var h = '<div class="card"><h3>' + esc(tname(bat)) + ' · ' + esc(scoreStr(s)) + ' (' + s.overs + ' ov) · RR ' + rr(s.runs, s.legal, st.cfg.bpo).toFixed(2) + '</h3><div class="scroll"><table><tr><th>Batter</th><th></th><th class="n">R</th><th class="n">B</th><th class="n">4s</th><th class="n">6s</th><th class="n">SR</th></tr>';
     s.order.forEach(function (id) {
       var b = s.batters[id], o = b.out; var how = !o ? 'not out' : o.kind === 'bowled' ? 'b ' + pname(o.bowler) : o.kind === 'caught' ? 'c ' + (o.fielder ? pname(o.fielder) : '') + ' b ' + pname(o.bowler) : o.kind === 'stumped' ? 'st ' + pname(o.fielder) + ' b ' + pname(o.bowler) : o.kind === 'runout' ? 'run out' + (o.fielder ? ' (' + pname(o.fielder) + ')' : '') : 'hit wicket b ' + pname(o.bowler);
       h += '<tr><td><b>' + esc(pname(id)) + '</b></td><td class="muted">' + esc(how) + '</td><td class="n">' + b.runs + '</td><td class="n">' + b.balls + '</td><td class="n">' + b.fours + '</td><td class="n">' + b.sixes + '</td><td class="n">' + (b.balls ? (b.runs * 100 / b.balls).toFixed(0) : '–') + '</td></tr>';
     });
     var ex = s.extras, exT = ex.wd + ex.nb + ex.b + ex.lb;
     h += '</table></div><p class="muted">Extras ' + exT + ' (wd ' + ex.wd + ', nb ' + ex.nb + ', b ' + ex.b + ', lb ' + ex.lb + ')</p>';
-    h += '<div class="scroll"><table><tr><th>Bowler</th><th class="n">O</th><th class="n">R</th><th class="n">W</th><th class="n">Econ</th></tr>' + s.border.map(function (id) { var b = s.bowlers[id]; return '<tr><td><b>' + esc(pname(id)) + '</b></td><td class="n">' + E.fmtOvers(b.balls) + '</td><td class="n">' + b.runs + '</td><td class="n">' + b.wkts + '</td><td class="n">' + (b.balls ? (b.runs * 6 / b.balls).toFixed(1) : '–') + '</td></tr>'; }).join('') + '</table></div>';
+    h += '<div class="scroll"><table><tr><th>Bowler</th><th class="n">O</th><th class="n">R</th><th class="n">W</th><th class="n">Econ</th></tr>' + s.border.map(function (id) { var b = s.bowlers[id]; return '<tr><td><b>' + esc(pname(id)) + '</b></td><td class="n">' + E.fmtOvers(b.balls, st.cfg.bpo) + '</td><td class="n">' + b.runs + '</td><td class="n">' + b.wkts + '</td><td class="n">' + (b.balls ? (b.runs * st.cfg.bpo / b.balls).toFixed(1) : '–') + '</td></tr>'; }).join('') + '</table></div>';
     if (s.fow.length) h += '<p class="muted">Fall of wickets: ' + s.fow.map(function (f) { return f.runs + '-' + f.wkts + ' (' + esc(pname(f.player)) + ', ' + f.over + ')'; }).join(', ') + '</p>';
     return h + '</div>';
   }
   function commentary(m) {
-    var out = [], cnt = { 1: 0, 2: 0 };
+    var out = [], cnt = { 1: 0, 2: 0 }, bq = E.cfgOf(m).bpo;
     (m.balls || []).forEach(function (b) {
-      var lab = Math.floor(cnt[b.inn] / 6) + '.' + (cnt[b.inn] % 6 + 1); if (E.isLegal(b)) cnt[b.inn]++;
+      var lab = Math.floor(cnt[b.inn] / bq) + '.' + (cnt[b.inn] % bq + 1); if (E.isLegal(b)) cnt[b.inn]++;
       var t = pname(b.bw) + ' to ' + pname(b.s) + ': ' + (b.w ? 'OUT, ' + b.w.kind : b.ex === 'wd' ? 'wide' : b.ex === 'nb' ? 'no-ball' : b.ex === 'b' ? 'bye' : b.ex === 'lb' ? 'leg bye' : '') + ' ' + (E.ballRuns(b) ? E.ballRuns(b) + ' run' + (E.ballRuns(b) > 1 ? 's' : '') : (b.w ? '' : 'no run'));
       out.push('<div class="leader"><span><b>' + b.inn + '.' + lab + '</b> ' + esc(t) + '</span><span class="b ' + ballCls(b) + '">' + esc(ballLabel(b)) + '</span></div>');
     });
     return out.reverse().join('');
   }
   function scorecard(m0) {
-    var m = m0, st = mstate(m), h = '<p><a href="#matches" data-act="open" data-id="">← All matches</a> &nbsp; <a href="#scoring" data-act="scoreThis" data-id="' + esc(m.id) + '">Score this match (organiser)</a></p><h2>' + esc(matchTitle(m)) + '</h2><p class="muted">' + esc(m.id) + ' · ' + esc(m.stage) + ' · Start ' + esc(startAt(m)) + '</p>';
+    var m = m0, st = mstate(m), h = '<p><a href="#matches" data-act="open" data-id="">← All matches</a> &nbsp; <a href="#scoring" data-act="scoreThis" data-id="' + esc(m.id) + '">Score this match (organiser)</a></p><h2>' + esc(matchTitle(m)) + '</h2><p class="muted">' + esc(m.id) + ' · ' + esc(m.stage) + ' · Start ' + esc(startAt(m)) + esc(cfgText(m)) + '</p>';
     if (m.status === 'done') h += '<div class="card"><b>' + esc(resText(m.result)) + '</b>' + (m.mom ? '<p>Man of the Match: <b>' + esc(pname(m.mom)) + '</b></p>' : '') + '</div>';
     else if (m.status === 'upcoming') h += '<div class="card muted">Match not started.</div>';
     else if (m.status === 'live') h += liveCard(m);
@@ -253,18 +260,18 @@
     [1, 2].forEach(function (inn) { var bat = inn === 1 ? m.bat1 : (m.bat1 === m.teamA ? m.teamB : m.teamA); h += '<th class="n">' + esc(tname(bat)) + '</th>'; });
     h += '</tr>';
     var cum = { 1: 0, 2: 0 }, leg = { 1: 0, 2: 0 }, per = { 1: [], 2: [] };
-    (m.balls || []).forEach(function (b) { var o = Math.floor(leg[b.inn] / 6); per[b.inn][o] = (per[b.inn][o] || 0) + E.ballRuns(b); if (E.isLegal(b)) leg[b.inn]++; });
-    for (var o = 0; o < E.OVERS; o++) {
+    (m.balls || []).forEach(function (b) { var o = Math.floor(leg[b.inn] / st.cfg.bpo); per[b.inn][o] = (per[b.inn][o] || 0) + E.ballRuns(b); if (E.isLegal(b)) leg[b.inn]++; });
+    for (var o = 0; o < Math.max(st.cfg.ov1, st.cfg.ov2); o++) {
       if (per[1][o] == null && per[2][o] == null) break;
       h += '<tr><td>' + (o + 1) + '</td>';
       [1, 2].forEach(function (inn) { if (per[inn][o] == null) { h += '<td class="n">–</td>'; return; } cum[inn] += per[inn][o]; h += '<td class="n">' + per[inn][o] + ' <span class="muted">(' + cum[inn] + ', RR ' + (cum[inn] / (o + 1)).toFixed(1) + ')</span></td>'; });
       h += '</tr>';
     }
     var s1 = st.s1, s2 = st.s2;
-    h += '</table></div><p class="muted">Run rate = runs per over. Match run rate: ' + esc(tname(m.bat1)) + ' ' + rr(s1.runs, s1.legal).toFixed(2) + (s2.legal ? ', ' + esc(tname(m.bat1 === m.teamA ? m.teamB : m.teamA)) + ' ' + rr(s2.runs, s2.legal).toFixed(2) : '') + '.';
+    h += '</table></div><p class="muted">Run rate = runs per over. Match run rate: ' + esc(tname(m.bat1)) + ' ' + rr(s1.runs, s1.legal, st.cfg.bpo).toFixed(2) + (s2.legal ? ', ' + esc(tname(m.bat1 === m.teamA ? m.teamB : m.teamA)) + ' ' + rr(s2.runs, s2.legal, st.cfg.bpo).toFixed(2) : '') + '.';
     if (m.status === 'done' && m.stage === 'League' && s2.legal) {
-      var b1 = s1.wkts >= 10 ? E.MAXB : s1.legal, b2 = s2.wkts >= 10 ? E.MAXB : s2.legal, bat2 = m.bat1 === m.teamA ? m.teamB : m.teamA;
-      var n1 = rr(s1.runs, b1) - rr(s2.runs, b2);
+      var b1 = s1.wkts >= st.maxW1 ? st.cfg.max1 : s1.legal, b2 = s2.wkts >= st.maxW2 ? st.cfg.max2 : s2.legal, bat2 = m.bat1 === m.teamA ? m.teamB : m.teamA;
+      var n1 = rr(s1.runs, b1, st.cfg.bpo) - rr(s2.runs, b2, st.cfg.bpo);
       h += ' Net run rate this match: ' + esc(tname(m.bat1)) + ' ' + (n1 >= 0 ? '+' : '') + n1.toFixed(3) + ', ' + esc(tname(bat2)) + ' ' + (n1 <= 0 ? '+' : '') + (-n1).toFixed(3) + '.';
     }
     return h + '</p></div>';
@@ -273,7 +280,7 @@
     var rows = table(), done = leagueDone();
     var h = '<h2>Points table</h2><div class="card scroll"><table><tr><th>#</th><th>Team</th><th class="n">P</th><th class="n">W</th><th class="n">L</th><th class="n">T/NR</th><th class="n">Pts</th><th class="n">NRR</th><th class="n">RR for</th><th class="n">RR against</th></tr>';
     rows.forEach(function (r, i) {
-      h += '<tr class="' + (i < 8 ? 'q' : '') + '"><td>' + (i + 1) + '</td><td><b>' + esc(tname(r.id)) + '</b><br><span class="muted">' + esc(T(r.id).college) + '</span></td><td class="n">' + r.p + '</td><td class="n">' + r.w + '</td><td class="n">' + r.l + '</td><td class="n">' + (r.t + r.nr) + '</td><td class="n"><b>' + r.pts + '</b></td><td class="n">' + (r.nrr >= 0 ? '+' : '') + r.nrr.toFixed(3) + '</td><td class="n">' + rr(r.rf, r.bf).toFixed(2) + '</td><td class="n">' + rr(r.ra, r.ba).toFixed(2) + '</td></tr>';
+      h += '<tr class="' + (i < 8 ? 'q' : '') + '"><td>' + (i + 1) + '</td><td><b>' + esc(tname(r.id)) + '</b><br><span class="muted">' + esc(T(r.id).college) + '</span></td><td class="n">' + r.p + '</td><td class="n">' + r.w + '</td><td class="n">' + r.l + '</td><td class="n">' + (r.t + r.nr) + '</td><td class="n"><b>' + r.pts + '</b></td><td class="n">' + (r.nrr >= 0 ? '+' : '') + r.nrr.toFixed(3) + '</td><td class="n">' + (r.of ? r.rf / r.of : 0).toFixed(2) + '</td><td class="n">' + (r.oa ? r.ra / r.oa : 0).toFixed(2) + '</td></tr>';
     });
     return h + '</table></div><p class="muted">Win = 2 points, tie or no result = 1. Teams are ranked by points, then net run rate. The top 8 (shaded) reach the quarter-finals' + (done ? '.' : ' once all 15 league matches are done.') + '</p>';
   }
@@ -416,6 +423,65 @@
   }
   function rndFn() { try { var a = new Uint32Array(1); return function () { crypto.getRandomValues(a); return a[0] / 4294967296; }; } catch (e) { return Math.random; } }
 
+
+  /* ---------- player statistics ---------- */
+  function playerLog() {
+    var P = {};
+    function get(id) { return P[id] || (P[id] = { id: id, bat: [], bowl: [], field: { c: 0, st: 0, ro: 0 }, moms: 0 }); }
+    matchList().forEach(function (m) {
+      if (!m.balls || !m.balls.length) return;
+      if (m.mom) get(m.mom).moms++;
+      [1, 2].forEach(function (inn) {
+        var s = E.summarize(m.balls, inn, E.cfgOf(m).bpo); if (!s.balls.length) return;
+        s.order.forEach(function (id) { var b = s.batters[id]; if (b.balls || b.out) get(id).bat.push({ m: m, b: b }); });
+        s.border.forEach(function (id) { get(id).bowl.push({ m: m, b: s.bowlers[id] }); });
+        Object.keys(s.fielders).forEach(function (id) { var f = s.fielders[id], p = get(id).field; p.c += f.catches; p.st += f.stumpings; p.ro += f.runouts; });
+      });
+    });
+    Object.keys(P).forEach(function (id) {
+      var p = P[id], bi = p.bat, runs = 0, balls = 0, outs = 0, f4 = 0, f6 = 0, hs = -1, hsNo = false, fifties = 0, ducks = 0;
+      bi.forEach(function (x) { runs += x.b.runs; balls += x.b.balls; f4 += x.b.fours; f6 += x.b.sixes; if (x.b.out) { outs++; if (x.b.runs === 0) ducks++; } if (x.b.runs > hs) { hs = x.b.runs; hsNo = !x.b.out; } if (x.b.runs >= 30) fifties++; });
+      p.B = { inns: bi.length, runs: runs, balls: balls, outs: outs, f4: f4, f6: f6, hs: hs < 0 ? 0 : hs, hsNo: hsNo, avg: outs ? runs / outs : null, sr: balls ? runs * 100 / balls : 0, thirties: fifties, ducks: ducks };
+      var bw = p.bowl, bb = 0, br = 0, wk = 0, dots = 0, best = null, bo = 0;
+      bw.forEach(function (x) { bb += x.b.balls; bo += x.b.balls / E.cfgOf(x.m).bpo; br += x.b.runs; wk += x.b.wkts; dots += x.b.dots; if (!best || x.b.wkts > best.w || (x.b.wkts === best.w && x.b.runs < best.r)) best = { w: x.b.wkts, r: x.b.runs }; });
+      p.W = { inns: bw.length, balls: bb, runs: br, wkts: wk, dots: dots, econ: bo ? br / bo : 0, ovs: bo, avg: wk ? br / wk : null, best: best };
+      p.mvp = runs + 25 * wk + 10 * (p.field.c + p.field.st + p.field.ro) + 2 * f4 + 4 * f6;
+      var ms = {}; bi.concat(bw).forEach(function (x) { ms[x.m.id] = 1; }); p.matches = Object.keys(ms).length;
+    });
+    return P;
+  }
+  function statBox(label, value, sub) { return '<div class="card" style="margin:0;text-align:center"><div class="big" style="font-size:32px">' + esc(value) + '</div><div class="muted">' + esc(label) + '</div>' + (sub ? '<div class="muted" style="font-size:12px">' + esc(sub) + '</div>' : '') + '</div>'; }
+  function playersRows() {
+    var L = playerLog(), all = allPlayers(), q = (UI.pq || '').toLowerCase();
+    var rows = Object.keys(all).map(function (id) { var p = all[id], l = L[id] || { B: { runs: 0, balls: 0, sr: 0, inns: 0 }, W: { wkts: 0, econ: 0, balls: 0 }, matches: 0, mvp: 0, moms: 0, field: { c: 0, st: 0, ro: 0 } }; return { p: p, l: l }; })
+      .filter(function (r) { return (!q || r.p.name.toLowerCase().indexOf(q) >= 0) && (!UI.pteam || r.p.team === UI.pteam); });
+    var key = { runs: function (r) { return r.l.B.runs; }, wkts: function (r) { return r.l.W.wkts; }, mvp: function (r) { return r.l.mvp; }, sr: function (r) { return r.l.B.balls >= 6 ? r.l.B.sr : -1; }, econ: function (r) { return r.l.W.balls >= 6 ? -r.l.W.econ : -999; }, name: function (r) { return 0; } }[UI.psort] || function (r) { return r.l.B.runs; };
+    rows.sort(function (a, b) { return UI.psort === 'name' ? (a.p.name < b.p.name ? -1 : 1) : (key(b) - key(a)) || (a.p.name < b.p.name ? -1 : 1); });
+    if (!rows.length) return '<p class="muted">No players found.</p>';
+    return '<div class="scroll"><table><tr><th>Player</th><th>Team</th><th>Role</th><th class="n">M</th><th class="n">Runs</th><th class="n">SR</th><th class="n">Wkts</th><th class="n">Econ</th><th class="n">MVP</th></tr>' + rows.map(function (r) {
+      var l = r.l;
+      return '<tr><td><a href="#players" data-act="player" data-id="' + esc(r.p.id) + '" style="display:flex;gap:8px;align-items:center;text-decoration:none;color:inherit">' + avatar(r.p, 32) + '<b>' + esc(r.p.name) + '</b></a></td><td>' + esc(tname(r.p.team)) + '</td><td>' + esc(r.p.role || 'Batter') + '</td><td class="n">' + l.matches + '</td><td class="n">' + l.B.runs + '</td><td class="n">' + (l.B.balls ? l.B.sr.toFixed(0) : '–') + '</td><td class="n">' + l.W.wkts + '</td><td class="n">' + (l.W.balls ? l.W.econ.toFixed(1) : '–') + '</td><td class="n"><b>' + l.mvp + '</b></td></tr>';
+    }).join('') + '</table></div>';
+  }
+  function viewPlayers() {
+    if (UI.player) return playerProfile(UI.player);
+    var teams = Object.keys(S.teams).sort();
+    return '<h2>Player statistics</h2><div class="card"><div class="row"><div><label>Search a player</label><input id="plSearch" data-pl="pq" value="' + esc(UI.pq) + '" placeholder="Type a name"></div><div><label>Team</label><select data-pl="pteam"><option value="">All teams</option>' + teams.map(function (t) { return '<option value="' + t + '"' + (UI.pteam === t ? ' selected' : '') + '>' + esc(tname(t)) + '</option>'; }).join('') + '</select></div><div><label>Sort by</label><select data-pl="psort">' + [['runs', 'Most runs'], ['wkts', 'Most wickets'], ['mvp', 'MVP points'], ['sr', 'Strike rate'], ['econ', 'Economy'], ['name', 'Name']].map(function (o) { return '<option value="' + o[0] + '"' + (UI.psort === o[0] ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') + '</select></div></div></div><div class="card" id="plRows">' + playersRows() + '</div><p class="muted">Tap a player to see their full record. SR = strike rate, Econ = runs per over, MVP = runs + 25 per wicket + 10 per catch, stumping or run-out + 2 per four + 4 per six.</p>';
+  }
+  function playerProfile(id) {
+    var all = allPlayers(), p = all[id]; if (!p) { UI.player = null; return viewPlayers(); }
+    var l = playerLog()[id] || { B: { inns: 0, runs: 0, balls: 0, outs: 0, f4: 0, f6: 0, hs: 0, hsNo: false, avg: null, sr: 0, thirties: 0, ducks: 0 }, W: { inns: 0, balls: 0, runs: 0, wkts: 0, dots: 0, econ: 0, avg: null, best: null }, field: { c: 0, st: 0, ro: 0 }, moms: 0, mvp: 0, matches: 0, bat: [], bowl: [] };
+    var B = l.B, W = l.W;
+    var h = '<p><a href="#players" data-act="player" data-id="">← All players</a></p><div class="card" style="display:flex;gap:16px;align-items:center">' + avatar(p, 96) + '<div><h2 style="margin:0">' + esc(p.name) + '</h2><p class="muted">' + esc(tname(p.team)) + (T(p.team).college ? ' · ' + esc(T(p.team).college) : '') + '</p><p>' + esc([p.role || 'Batter', p.course, p.batch].filter(Boolean).join(' · ')) + '</p></div></div>';
+    h += '<h3>Overall</h3><div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(130px,1fr));margin-bottom:14px">' + statBox('Matches', l.matches) + statBox('MVP points', l.mvp) + statBox('Man of the Match', l.moms) + statBox('Catches', l.field.c) + statBox('Stumpings', l.field.st) + statBox('Run-outs', l.field.ro) + '</div>';
+    h += '<h3>Batting</h3><div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(130px,1fr));margin-bottom:14px">' + statBox('Innings', B.inns) + statBox('Runs', B.runs) + statBox('Highest score', B.inns ? B.hs + (B.hsNo ? '*' : '') : '–') + statBox('Average', B.avg == null ? '–' : B.avg.toFixed(1), B.inns && B.avg == null ? 'not out every time' : '') + statBox('Strike rate', B.balls ? B.sr.toFixed(1) : '–') + statBox('Fours', B.f4) + statBox('Sixes', B.f6) + statBox('30 plus', B.thirties) + '</div>';
+    h += '<h3>Bowling</h3><div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(130px,1fr));margin-bottom:14px">' + statBox('Innings', W.inns) + statBox('Overs', (Math.round(W.ovs * 10) / 10).toString()) + statBox('Wickets', W.wkts) + statBox('Best', W.best ? W.best.w + '/' + W.best.r : '–') + statBox('Economy', W.balls ? W.econ.toFixed(2) : '–') + statBox('Average', W.avg == null ? '–' : W.avg.toFixed(1)) + statBox('Dot balls', W.dots) + '</div>';
+    if (l.bat.length) h += '<div class="card"><h3>Match by match: batting</h3><div class="scroll"><table><tr><th>Match</th><th class="n">R</th><th class="n">B</th><th class="n">4s</th><th class="n">6s</th><th>Out</th></tr>' + l.bat.map(function (x) { var o = x.b.out; return '<tr><td>' + esc(x.m.id + ' · ' + matchTitle(x.m)) + '</td><td class="n"><b>' + x.b.runs + '</b></td><td class="n">' + x.b.balls + '</td><td class="n">' + x.b.fours + '</td><td class="n">' + x.b.sixes + '</td><td>' + (o ? esc(o.kind === 'runout' ? 'run out' : o.kind) : 'not out') + '</td></tr>'; }).join('') + '</table></div></div>';
+    if (l.bowl.length) h += '<div class="card"><h3>Match by match: bowling</h3><div class="scroll"><table><tr><th>Match</th><th class="n">O</th><th class="n">R</th><th class="n">W</th><th class="n">Econ</th></tr>' + l.bowl.map(function (x) { return '<tr><td>' + esc(x.m.id + ' · ' + matchTitle(x.m)) + '</td><td class="n">' + E.fmtOvers(x.b.balls, E.cfgOf(x.m).bpo) + '</td><td class="n">' + x.b.runs + '</td><td class="n"><b>' + x.b.wkts + '</b></td><td class="n">' + (x.b.balls ? (x.b.runs * E.cfgOf(x.m).bpo / x.b.balls).toFixed(1) : '–') + '</td></tr>'; }).join('') + '</table></div></div>';
+    if (!l.bat.length && !l.bowl.length) h += '<div class="card muted">No matches played yet.</div>';
+    return h;
+  }
+
   /* ---------- scorer ---------- */
   function viewScoring() {
     if (gated()) return '<h2>Scorer console</h2>' + loginCard();
@@ -435,6 +501,7 @@
     var r = resolved(m0), m = m0;
     if (!r) return '<div class="card"><b>Teams not decided yet.</b><p class="muted">' + esc(m.rule || '') + '. This match opens after the matches before it are finished.</p></div>';
     var h = '<div class="card"><h3>' + esc(m.id) + ' · ' + esc(tname(r.a)) + ' v ' + esc(tname(r.b)) + '</h3><label>Toss won by</label><select id="tossW"><option value="' + r.a + '">' + esc(tname(r.a)) + '</option><option value="' + r.b + '">' + esc(tname(r.b)) + '</option></select><label>Chose to</label><select id="elect"><option value="bat">Bat first</option><option value="bowl">Bowl first</option></select></div>';
+    h += '<div class="card"><h3>Match length</h3><div class="row"><div><label>Overs per innings</label><select id="cfgOv">' + [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(function (n) { return '<option' + (n === 5 ? ' selected' : '') + '>' + n + '</option>'; }).join('') + '</select></div><div><label>Balls per over</label><select id="cfgBpo">' + [4, 5, 6].map(function (n) { return '<option' + (n === 6 ? ' selected' : '') + '>' + n + '</option>'; }).join('') + '</select></div></div><p class="muted">Standard CCPL: 5 overs of 6 balls. You can reduce the overs later if rain or time cuts the match short.</p></div>';
     [r.a, r.b].forEach(function (tid) {
       var ps = T(tid).players || [];
       h += '<div class="card"><h3>Playing XI · ' + esc(tname(tid)) + '</h3>' + (ps.length ? ps.map(function (p, i) { return '<label class="chk"><input type="checkbox" class="xi" data-team="' + tid + '" value="' + esc(p.id) + '"' + (i < 11 ? ' checked' : '') + '> ' + esc(p.name) + ' <span class="muted">' + esc(p.role || 'Batter') + ' · ' + esc(p.course) + ' ' + esc(p.batch) + '</span></label>'; }).join('') : '<p class="muted">No players yet. Add the squad in Admin first.</p>') + '</div>';
@@ -451,9 +518,9 @@
     var st = mstate(m), d = defaults(m, st), sel = UI.sel || {}, cur = d.cur;
     var s = sel.s !== undefined ? sel.s : d.s, n = sel.n !== undefined ? sel.n : d.n, bw = sel.bw !== undefined ? sel.bw : d.bw;
     var all = allPlayers(), batXI = plist(d.bat, xiOf(m, d.bat)), bowlXI = plist(d.bowl, xiOf(m, d.bowl));
-    var h = '<div class="card"><div class="row" style="justify-content:space-between"><b>' + esc(tname(d.bat)) + ' batting · Innings ' + st.inn + '</b><span class="pill live">LIVE</span></div><div class="big">' + esc(scoreStr(cur)) + ' <span class="muted" style="font-size:18px;font-family:system-ui">(' + cur.overs + ' / ' + E.OVERS + ' ov)</span></div>';
-    h += st.inn === 2 ? '<p><b>Target ' + st.target + ' · need ' + Math.max(0, st.target - st.s2.runs) + ' from ' + (E.MAXB - st.s2.legal) + ' balls</b></p>' : '';
-    h += '<p><b>' + esc(rrLine(st, st.inn)) + '</b></p>' + ballsHtml(cur.balls, 14) + '</div>';
+    var h = '<div class="card"><div class="row" style="justify-content:space-between"><b>' + esc(tname(d.bat)) + ' batting · Innings ' + st.inn + '</b><span class="pill live">LIVE</span></div><div class="big">' + esc(scoreStr(cur)) + ' <span class="muted" style="font-size:18px;font-family:system-ui">(' + cur.overs + ' / ' + (st.inn === 1 ? st.cfg.ov1 : st.cfg.ov2) + ' ov)</span></div>';
+    h += st.inn === 2 ? '<p><b>Target ' + st.target + ' · need ' + Math.max(0, st.target - st.s2.runs) + ' from ' + (st.cfg.max2 - st.s2.legal) + ' balls</b></p>' : '';
+    h += '<p><b>' + esc(rrLine(st, st.inn)) + '</b></p>' + ballsHtml(cur.balls, 14, st.cfg.bpo) + '</div>';
     if (st.done) return h + finishPanel(m, st);
     if (st.inn === 2 && !st.s2.balls.length) h += '<div class="card"><b>Innings 1 complete: ' + esc(scoreStr(st.s1)) + '.</b> Target ' + st.target + '. Choose the openers and bowler to start the chase.</div>';
     var outIds = {}; Object.keys(cur.batters).forEach(function (id) { if (cur.batters[id].out) outIds[id] = 1; });
@@ -468,12 +535,13 @@
     h += '<button class="w" data-act="wicket">OUT</button>';
     [['wd', 'Wide'], ['nb', 'No ball'], ['b', 'Bye'], ['lb', 'Leg bye']].forEach(function (x) { h += '<button data-act="ex" data-x="' + x[0] + '" class="' + (ex === x[0] ? 'on' : '') + '">' + x[1] + '</button>'; });
     h += '</div><div class="row"><button class="alt" data-act="undo"' + (cur.balls.length || st.s2.balls.length ? '' : ' disabled') + '>' + (UI.undoArm ? 'Tap again to undo' : 'Undo last ball') + '</button><button class="alt" data-act="nr">' + (UI.nrArm ? 'Tap again: no result' : 'No result') + '</button></div></div>';
+    h += '<div class="card"><h3>Match settings</h3><p class="muted">Balls per over: ' + st.cfg.bpo + '. Use this if rain or time reduces the match.</p><div class="row"><div><label>Overs, innings 1</label><input id="setOv1" type="number" min="1" max="20" value="' + st.cfg.ov1 + '"></div><div><label>Overs, innings 2</label><input id="setOv2" type="number" min="1" max="20" value="' + st.cfg.ov2 + '"></div><div><label>Revised target (optional)</label><input id="setTarget" type="number" min="1" value="' + (m.target || '') + '" placeholder="auto"></div></div><p style="margin-top:10px"><button class="alt" data-act="saveSettings">Save settings</button></p></div>';
     if (cur.balls.length) h += '<div class="card"><h3>Batters</h3><table><tr><th>Batter</th><th class="n">R</th><th class="n">B</th></tr>' + cur.order.filter(function (id) { return !cur.batters[id].out; }).map(function (id) { var b = cur.batters[id]; return '<tr><td>' + esc(pname(id)) + '</td><td class="n">' + b.runs + '</td><td class="n">' + b.balls + '</td></tr>'; }).join('') + '</table></div>';
     if (UI.modal === 'wicket') h += wicketModal(m, st, d, s, n, bowlXI, bw);
     return h;
   }
   function prevOverBowler(cur) {
-    if (!cur.legal || cur.legal % E.BPO !== 0) return null;
+    if (!cur.legal || cur.legal % (cur.bpo || E.BPO) !== 0) return null;
     for (var i = cur.balls.length - 1; i >= 0; i--) if (E.isLegal(cur.balls[i])) return cur.balls[i].bw;
     return null;
   }
@@ -625,6 +693,15 @@
     var a = el.getAttribute('data-act'), m = UI.scoreMatch && S.matches[UI.scoreMatch];
     if (a === 'login') { firebase.auth().signInWithEmailAndPassword($('#liEmail').value.trim(), $('#liPass').value).catch(function () { toast('Wrong email or password', true); }); return; }
     if (a === 'logout') { firebase.auth().signOut(); return; }
+    if (a === 'player') { UI.player = el.getAttribute('data-id') || null; if (location.hash !== '#players') location.hash = 'players'; else schedule(true); e.preventDefault(); window.scrollTo(0, 0); return; }
+    if (a === 'saveSettings') {
+      var mm = S.matches[UI.scoreMatch]; if (!mm) return;
+      var o1 = +$('#setOv1').value, o2 = +$('#setOv2').value, tg = $('#setTarget').value.trim(), cf = E.cfgOf(mm), sm = E.matchState(mm);
+      if (!(o1 >= 1 && o2 >= 1 && o1 <= 20 && o2 <= 20)) { toast('Overs must be between 1 and 20', true); return; }
+      if (Math.ceil(sm.s1.legal / cf.bpo) > o1 && sm.s1.legal > o1 * cf.bpo) { toast('Innings 1 has already used more overs than that', true); return; }
+      if (sm.s2.legal > o2 * cf.bpo) { toast('Innings 2 has already used more overs than that', true); return; }
+      var nm = clone(mm); nm.ov1 = o1; nm.ov2 = o2; if (tg) nm.target = +tg; else delete nm.target; save('match', nm); toast('Match settings saved'); return;
+    }
     if (a === 'impParse') { var tx = $('#impText').value; if (!tx.trim()) { toast('Choose the CSV file or paste the rows first', true); return; } importParse(tx); schedule(true); return; }
     if (a === 'impGo') { importGo(); return; }
     if (a === 'drawStart') { save('draw', newDraw(false)); toast('Draw started'); return; }
@@ -634,7 +711,7 @@
       var au = firebase.auth(), go = au.currentUser ? Promise.resolve() : au.signInAnonymously();
       go.then(function () { UI.captain = { team: ct, code: cc }; try { localStorage.setItem('ccpl-cap', JSON.stringify(UI.captain)); } catch (x) { } schedule(true); }).catch(function (err) {
         var c = (err && err.code) || '';
-        toast(c === 'auth/operation-not-allowed' ? 'Anonymous sign-in is switched off. In Firebase: Authentication > Sign-in method > Anonymous > Enable.' : c === 'auth/network-request-failed' ? 'No internet connection. Check your data or Wi-Fi.' : c === 'auth/api-key-not-valid.-please-pass-a-valid-api-key.' || c === 'auth/invalid-api-key' ? 'The Firebase settings in firebase-config.js are wrong.' : 'Could not join (' + (c || 'unknown error') + ').', true);
+        toast((c === 'auth/operation-not-allowed' || c === 'auth/admin-restricted-operation') ? 'Anonymous sign-in is switched off. In Firebase: Authentication > Sign-in method > Anonymous > Enable.' : c === 'auth/network-request-failed' ? 'No internet connection. Check your data or Wi-Fi.' : c === 'auth/api-key-not-valid.-please-pass-a-valid-api-key.' || c === 'auth/invalid-api-key' ? 'The Firebase settings in firebase-config.js are wrong.' : 'Could not join (' + (c || 'unknown error') + ').', true);
       });
       return;
     }
@@ -688,7 +765,7 @@
       if (xi[r.a].length < 2 || xi[r.b].length < 2) { toast('Add the squads in Admin and tick the playing XI', true); return; }
       if (xi[r.a].length > 11 || xi[r.b].length > 11) { toast('Choose 11 players or fewer for each team', true); return; }
       var tw = $('#tossW').value, el2 = $('#elect').value, next = clone(m);
-      next.teamA = r.a; next.teamB = r.b; next.toss = tw; next.elected = el2; next.xi = xi; next.bat1 = el2 === 'bat' ? tw : (tw === r.a ? r.b : r.a); next.status = 'live'; next.balls = [];
+      next.ov1 = next.ov2 = +$('#cfgOv').value; next.bpo = +$('#cfgBpo').value; next.teamA = r.a; next.teamB = r.b; next.toss = tw; next.elected = el2; next.xi = xi; next.bat1 = el2 === 'bat' ? tw : (tw === r.a ? r.b : r.a); next.status = 'live'; next.balls = [];
       save('match', next); return;
     }
     if (a === 'ex') { var x = el.getAttribute('data-x'); UI.ex = UI.ex === x ? null : x; keepSel(); schedule(true); return; }
@@ -720,6 +797,7 @@
   function keepSel() { var a = $('#selS'); if (a) UI.sel = { s: a.value || null, n: $('#selN').value || null, bw: $('#selB').value || null }; }
   function onInput(e) {
     var el0 = e.target;
+    if (el0.getAttribute && el0.getAttribute('data-pl')) { UI[el0.getAttribute('data-pl')] = el0.value; var pr = $('#plRows'); if (pr) pr.innerHTML = playersRows(); return; }
     if (el0.getAttribute && el0.getAttribute('data-ri') !== null && el0.getAttribute('data-ri') !== undefined && UI.imp) { UI.imp.rows[+el0.getAttribute('data-ri')].team = el0.value; return; }
     if (el0.id === 'impFile' && el0.files && el0.files[0]) { var fr = new FileReader(); fr.onload = function () { importParse(String(fr.result)); schedule(true); }; fr.readAsText(el0.files[0]); return; }
     var el = e.target, k = el.getAttribute && el.getAttribute('data-team');
@@ -746,17 +824,17 @@
       var empty = !Object.keys(S.matches).length;
       var v = UI.route;
       if (empty && v !== 'admin') h = '<div class="card"><h2>CCPL is almost ready</h2><p class="muted">The teams and fixtures have not been set up yet. The organiser can do this in <a href="#admin">Admin</a>.</p></div>';
-      else h = v === 'live' ? viewLive() : v === 'matches' ? viewMatches() : v === 'table' ? viewTable() : v === 'draw' ? viewDraw() : v === 'stats' ? viewStats() : v === 'teams' ? viewTeams() : v === 'scoring' ? viewScoring() : viewAdmin();
+      else h = v === 'live' ? viewLive() : v === 'matches' ? viewMatches() : v === 'table' ? viewTable() : v === 'draw' ? viewDraw() : v === 'stats' ? viewStats() : v === 'players' ? viewPlayers() : v === 'teams' ? viewTeams() : v === 'scoring' ? viewScoring() : viewAdmin();
     }
     var y = window.scrollY; app.innerHTML = h; window.scrollTo(0, y);
   }
-  function route() { var r = (location.hash || '#live').slice(1); if (!ROUTES.some(function (x) { return x[0] === r; })) r = 'live'; if (r !== UI.route && r !== 'matches') UI.openMatch = UI.openMatch; UI.route = r; if (r !== 'matches') UI.openMatch = null; schedule(true); }
+  function route() { var r = (location.hash || '#live').slice(1); if (!ROUTES.some(function (x) { return x[0] === r; })) r = 'live'; if (r !== UI.route && r !== 'matches') UI.openMatch = UI.openMatch; UI.route = r; if (r !== 'matches') UI.openMatch = null; if (r !== 'players') UI.player = null; schedule(true); }
   window.addEventListener('hashchange', route);
   document.addEventListener('click', onClick);
   document.addEventListener('change', onChange);
   document.addEventListener('input', onInput);
   document.addEventListener('change', onInput);
-  window.CCPLApp = { S: S, UI: UI, E: E, viewDraw: function () { return viewDraw(); }, hostApply: hostApply, importParse: importParse };
+  window.CCPLApp = { S: S, UI: UI, E: E, viewDraw: function () { return viewDraw(); }, hostApply: hostApply, importParse: importParse, viewScoring: function () { return viewScoring(); }, scorecard: function (m) { return scorecard(m); }, table: function () { return viewTable(); }, viewPlayers: function () { return viewPlayers(); }, profile: function (id) { return playerProfile(id); } };
   try { UI.captain = JSON.parse(localStorage.getItem('ccpl-cap') || 'null'); } catch (x) { }
   route(); connect();
 })();
