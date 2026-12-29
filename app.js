@@ -71,7 +71,7 @@
     db.collection('teams').onSnapshot(function (snap) { var o = {}; snap.docs.forEach(function (x) { o[x.id] = clone(x.data()); }); S.teams = o; S.loaded.teams = true; schedule(); }, onErr);
     db.collection('matches').onSnapshot(function (snap) { var o = {}; snap.docs.forEach(function (x) { o[x.id] = clone(x.data()); }); S.matches = o; S.loaded.matches = true; schedule(); }, onErr);
     db.doc('ccpl/config').onSnapshot(function (snap) { S.config = snap.exists ? clone(snap.data()) : {}; S.loaded.config = true; schedule(); }, onErr);
-    db.doc('ccpl/draw').onSnapshot(function (snap) { S.draw = snap.exists ? clone(snap.data()) : null; schedule(); }, function () { });
+    db.doc('ccpl/draw').onSnapshot(function (snap) { S.draw = (snap.exists && snap.data().slots) ? clone(snap.data()) : null; schedule(); }, function () { });
   }
   function startHost() {
     db.collection('picks').onSnapshot(function (snap) {
@@ -100,7 +100,7 @@
       db.collection('teams').onSnapshot(function (snap) { var o = {}; snap.docs.forEach(function (x) { o[x.id] = clone(x.data()); }); S.teams = o; S.loaded.teams = true; schedule(); }, onErr);
       db.collection('matches').onSnapshot(function (snap) { var o = {}; snap.docs.forEach(function (x) { o[x.id] = clone(x.data()); }); S.matches = o; S.loaded.matches = true; schedule(); }, onErr);
       db.doc('ccpl/config').onSnapshot(function (snap) { S.config = snap.exists ? clone(snap.data()) : {}; S.loaded.config = true; schedule(); }, onErr);
-      db.doc('ccpl/draw').onSnapshot(function (snap) { S.draw = snap.exists ? clone(snap.data()) : null; schedule(); }, function () { });
+      db.doc('ccpl/draw').onSnapshot(function (snap) { S.draw = (snap.exists && snap.data().slots) ? clone(snap.data()) : null; schedule(); }, function () { });
     }).catch(function () { db = null; S.mode = 'local'; localLoad(); schedule(); });
   }
 
@@ -726,6 +726,81 @@
     return h + '</div>';
   }
 
+
+  /* ---------- export & reset ---------- */
+  function num2(x, d) { return typeof x === 'number' && isFinite(x) ? Math.round(x * Math.pow(10, d)) / Math.pow(10, d) : ''; }
+  function exportSets() {
+    var rows = table(), d = S.draw, pl = playerLog(), all = allPlayers(), sets = {};
+    sets.table = { name: 'Points table', title: 'Points table', head: ['#', 'Team', 'College', 'P', 'W', 'L', 'T/NR', 'Pts', 'NRR', 'RR for', 'RR against', 'Top 8'],
+      rows: rows.map(function (r, i) { return [i + 1, tname(r.id), T(r.id).college || '', r.p, r.w, r.l, r.t + r.nr, r.pts, num2(r.nrr, 3), num2(r.of ? r.rf / r.of : 0, 2), num2(r.oa ? r.ra / r.oa : 0, 2), i < 8 ? 'Yes' : '']; }) };
+    var ids = Object.keys(S.teams).sort(), dr = [];
+    if (d && d.order) d.order.forEach(function (t, i) { dr.push([i + 1, tname(t), T(t).college || '', d.slots[t] || '']); });
+    else ids.forEach(function (t) { dr.push(['', tname(t), T(t).college || '', '']); });
+    sets.draw = { name: 'Draw', title: 'Team draw (captain order and draw number)', head: ['Captain order', 'Team', 'College', 'Draw number'], rows: dr };
+    sets.fixtures = { name: 'Fixtures', title: 'All 23 matches', head: ['Match', 'Start', 'Stage', 'Team A', 'Team B', 'Status', 'Result'], rows: matchList().map(function (m) {
+      var a = m.teamA, b = m.teamB, ta, tb;
+      if (m.stage === 'League') { var pr = LEAGUE[(m.no || 1) - 1] || [0, 0]; ta = a ? tname(a) : (d && slotTeam(d, pr[0]) ? tname(slotTeam(d, pr[0])) : 'Place ' + pr[0]); tb = b ? tname(b) : (d && slotTeam(d, pr[1]) ? tname(slotTeam(d, pr[1])) : 'Place ' + pr[1]); }
+      else { var r = resolved(m), pp = String(m.rule || '').split(' v '); ta = r ? tname(r.a) : (pp[0] || 'TBC'); tb = r ? tname(r.b) : (pp[1] || 'TBC'); }
+      return [m.id, startAt(m), m.stage + (m.stage === 'League' ? ' - Round ' + (m.round || Math.ceil(m.no / 5)) : ''), ta, tb, m.status, m.status === 'done' ? resText(m.result) : '']; }) };
+    var pr2 = Object.keys(all).map(function (id) {
+      var p = all[id], l = pl[id] || {}, B = l.B || {}, W = l.W || {}, f = l.field || {};
+      return { p: p, row: [p.name, tname(p.team), T(p.team).college || '', p.role || 'Batter', l.matches || 0, B.inns || 0, B.runs || 0, B.balls || 0, B.inns ? B.hs + (B.hsNo ? '*' : '') : '', B.avg == null ? '' : num2(B.avg, 1), B.balls ? num2(B.sr, 1) : '', B.f4 || 0, B.f6 || 0, W.inns || 0, num2(W.ovs || 0, 1), W.runs || 0, W.wkts || 0, W.best ? W.best.w + '/' + W.best.r : '', W.balls ? num2(W.econ, 2) : '', f.c || 0, f.st || 0, f.ro || 0, l.moms || 0, l.mvp || 0], mvp: l.mvp || 0, runs: B.runs || 0 };
+    }).sort(function (a, b) { return b.mvp - a.mvp || b.runs - a.runs || (a.p.name < b.p.name ? -1 : 1); });
+    sets.players = { name: 'Player stats', title: 'Player statistics', head: ['Player', 'Team', 'College', 'Role', 'Mat', 'Bat inns', 'Runs', 'Balls', 'HS', 'Avg', 'SR', '4s', '6s', 'Bowl inns', 'Overs', 'Runs given', 'Wkts', 'Best', 'Econ', 'Ct', 'St', 'RO', 'MoM', 'MVP'], rows: pr2.map(function (x) { return x.row; }) };
+    var cols = [0, 1, 3, 4, 6, 7, 8, 10, 11, 12, 16, 14, 18, 19, 23];
+    sets.players.pdf = { title: sets.players.title, head: cols.map(function (i) { return sets.players.head[i]; }), rows: sets.players.rows.map(function (r) { return cols.map(function (i) { return r[i]; }); }) };
+    var sq = []; ids.forEach(function (t) { (S.teams[t].players || []).forEach(function (p) { sq.push([tname(t), T(t).college || '', p.name, p.course || '', p.batch || '', p.role || 'Batter']); }); });
+    sets.squads = { name: 'Squads', title: 'Teams and squads', head: ['Team', 'College', 'Player', 'Course', 'Batch', 'Role'], rows: sq };
+    return sets;
+  }
+  function doExport(key, fmt) {
+    if (!window.CCPLExport) { toast('Export is not available', true); return; }
+    var all = exportSets(), pick = { table: ['table'], drawfix: ['draw', 'fixtures'], players: ['players'], squads: ['squads'], all: ['table', 'draw', 'fixtures', 'players', 'squads'] }[key] || [], list = pick.map(function (k) { return all[k]; });
+    var label = { table: 'Points_table', drawfix: 'Draw_and_fixtures', players: 'Player_statistics', squads: 'Squads', all: 'All_data' }[key], stamp = new Date().toISOString().slice(0, 10);
+    try {
+      var blob = fmt === 'pdf' ? CCPLExport.pdf('CCPL - Cost Crew Premier League', 'Ruhuna University Cricket Ground | 6 February 2027', list.map(function (x) { return x.pdf || x; })) : CCPLExport.xlsx(list);
+      CCPLExport.download(blob, 'CCPL_' + label + '_' + stamp + '.' + (fmt === 'pdf' ? 'pdf' : 'xlsx'));
+      toast('Downloading ' + label.replace(/_/g, ' ') + ' (' + (fmt === 'pdf' ? 'PDF' : 'Excel') + ')');
+    } catch (e) { toast('Export failed: ' + e.message, true); }
+  }
+  function exportCard() {
+    var items = [['table', 'Points table'], ['drawfix', 'Draw and fixtures'], ['players', 'Player statistics'], ['squads', 'Teams and squads'], ['all', 'Everything (all sheets)']];
+    return '<div class="card"><h3>Export data</h3><p class="muted">Download a copy as an Excel file or a PDF. PDF shows English letters only; use Excel for Sinhala or Tamil names.</p>' + items.map(function (o) { return '<div class="leader"><span><b>' + o[1] + '</b></span><span><button class="alt" data-act="exp" data-set="' + o[0] + '" data-fmt="xlsx">Excel</button> <button class="alt" data-act="exp" data-set="' + o[0] + '" data-fmt="pdf">PDF</button></span></div>'; }).join('') + '</div>';
+  }
+  function armBtn(k, label, cls) { return '<div class="leader"><span style="flex:1">' + label + '</span><button class="' + (cls || 'alt') + '" data-act="rst" data-k="' + k + '">' + (UI.arm === k ? 'Tap again to confirm' : 'Reset') + '</button></div>'; }
+  function resetCard() {
+    return '<div class="card"><h3>Reset data</h3><p class="muted">Tap Reset twice to confirm. This cannot be undone.</p>' +
+      armBtn('draw', '<b>Team draw</b><br><span class="muted">Clears the draw. League fixtures go back to the starting pairings if no match has started.</span>') +
+      armBtn('scores', '<b>All match scores</b><br><span class="muted">Every match back to "upcoming". Teams, squads and the draw stay.</span>') +
+      armBtn('squads', '<b>All players</b><br><span class="muted">Removes every player from every squad. Team names stay.</span>') +
+      armBtn('all', '<b>Everything</b><br><span class="muted">Teams, colleges, players, draw and scores all go back to the start. The stream link stays.</span>') + '</div>';
+  }
+  function clearDraw() {
+    S.draw = null;
+    if (db) { var r = db.doc('ccpl/draw'); Promise.resolve(typeof r.delete === 'function' ? r.delete() : r.set({})).catch(function () { toast('Could not clear the draw', true); }); } else localSave();
+  }
+  function baseMatch(m, keepTeams) {
+    var o = { id: m.id, no: m.no, stage: m.stage, slot: m.slot, status: 'upcoming', balls: [] };
+    if (m.round) o.round = m.round; if (m.rule) o.rule = m.rule;
+    o.teamA = keepTeams ? (m.teamA || null) : (m.stage === 'League' ? 'T' + ('0' + LEAGUE[m.no - 1][0]).slice(-2) : null);
+    o.teamB = keepTeams ? (m.teamB || null) : (m.stage === 'League' ? 'T' + ('0' + LEAGUE[m.no - 1][1]).slice(-2) : null);
+    if (m.stage !== 'League') { o.teamA = null; o.teamB = null; }
+    return o;
+  }
+  function doReset(k) {
+    var ml = matchList();
+    if (k === 'draw') {
+      clearDraw();
+      if (!ml.some(function (m) { return m.stage === 'League' && m.status !== 'upcoming'; })) ml.filter(function (m) { return m.stage === 'League'; }).forEach(function (m) { save('match', baseMatch(m, false)); });
+      toast('Team draw reset');
+    } else if (k === 'scores') { ml.forEach(function (m) { save('match', baseMatch(m, true)); }); toast('All match scores reset'); }
+    else if (k === 'squads') { Object.keys(S.teams).forEach(function (id) { var t = clone(S.teams[id]); t.players = []; save('team', t); delete DRAFT[id]; }); toast('All players removed'); }
+    else if (k === 'all') {
+      seedTeams().forEach(function (t) { save('team', t); }); seedMatches().forEach(function (m) { save('match', m); }); clearDraw(); Object.keys(DRAFT).forEach(function (x) { delete DRAFT[x]; }); toast('Everything reset');
+    }
+    schedule(true);
+  }
+
   /* ---------- admin ---------- */
   function draft(k) {
     if (!DRAFT[k]) { var t = S.teams[k]; DRAFT[k] = { name: t.name, college: t.college || '', players: clone(t.players || []) }; }
@@ -769,6 +844,7 @@
     var c = S.config || {}, h = '<h2>Admin</h2>' + (S.mode === 'fb' ? '<p class="muted">Signed in as ' + esc(S.user.email) + ' · <a href="#admin" data-act="logout">Sign out</a></p>' : '');
     if (S.mode === 'local') h += '<div class="card"><b>Practice mode.</b> <span class="muted">Changes stay on this device.</span></div>';
     h += '<div class="card"><h3>Live stream footer</h3><label>Stream name</label><input id="cfgLabel" value="' + esc(c.streamLabel || 'CD Sports Live') + '"><label>Stream link (Facebook or YouTube live, must start with https://)</label><input id="cfgUrl" value="' + esc(c.streamUrl || '') + '" placeholder="https://www.facebook.com/…"><p style="margin-top:12px"><button data-act="saveCfg">Save stream link</button></p></div>';
+    h += exportCard() + resetCard();
     if (!Object.keys(S.matches).length || !Object.keys(S.teams).length) h += '<div class="card"><h3>Set up the tournament</h3><p class="muted">Creates the 10 teams and all 23 fixtures. Run this once.</p><button class="org" data-act="seed">Create teams and fixtures</button></div>';
     h += importCard();
     h += '<h3>Teams and squads</h3><p class="muted">Add up to 15 players per team with a role and a photo. Photos are shrunk automatically.</p><div class="grid">';
@@ -845,6 +921,12 @@
     if (a === 'scoreThis') { UI.scoreMatch = el.getAttribute('data-id'); UI.sel = null; UI.ex = null; if (location.hash !== '#scoring') location.hash = 'scoring'; else schedule(true); e.preventDefault(); return; }
     if (a === 'pick') { var v = $('#pickMatch').value; if (v) { UI.scoreMatch = v; UI.sel = null; UI.ex = null; schedule(true); } return; }
     if (a === 'closeScore') { UI.scoreMatch = null; UI.sel = null; UI.ex = null; schedule(true); e.preventDefault(); return; }
+    if (a === 'exp') { doExport(el.getAttribute('data-set'), el.getAttribute('data-fmt')); return; }
+    if (a === 'rst') {
+      var rk = el.getAttribute('data-k');
+      if (UI.arm !== rk) { UI.arm = rk; schedule(true); setTimeout(function () { if (UI.arm === rk) { UI.arm = null; schedule(true); } }, 4000); return; }
+      UI.arm = null; doReset(rk); return;
+    }
     if (a === 'seed') { seedMatches().forEach(function (x) { save('match', x); }); seedTeams().forEach(function (x) { save('team', x); }); toast('Teams and fixtures created'); return; }
     if (a === 'saveCfg') { var url = $('#cfgUrl').value.trim(); if (url && !/^https:\/\//.test(url)) { toast('The link must start with https://', true); return; } save('config', { id: 'config', streamLabel: $('#cfgLabel').value.trim() || 'CD Sports Live', streamUrl: url }); toast('Stream link saved'); return; }
     if (a === 'addP') { var kk = el.getAttribute('data-team'), dd = draft(kk); if (dd.players.length < 15) dd.players.push({ id: kk + '-' + Date.now().toString(36), name: '', course: 'QS', batch: '', role: 'Batter', photo: null }); schedule(true); return; }
