@@ -720,7 +720,7 @@
       var d0 = S.draw, pos = +el.getAttribute('data-pos'); if (!d0 || !d0.turn) return;
       if (capTurn(d0)) {
         UI.sent = d0.turn.seq; schedule(true);
-        db.doc('picks/' + UI.captain.team).set({ code: UI.captain.code, pos: pos, seq: d0.turn.seq, t: Date.now() }).catch(function () { UI.sent = null; schedule(true); toast('Your pick was refused. Check your code.', true); });
+        db.doc('picks/' + UI.captain.team).set({ code: UI.captain.code, pos: pos, seq: d0.turn.seq, t: Date.now() }).catch(function (err) { UI.sent = null; schedule(true); var c = (err && err.code) || ''; toast(c === 'permission-denied' ? 'Refused by the database. Check your team and code. If they are right, the organiser must publish the latest Firestore rules and press "Reset the whole draw" once so captain codes exist.' : 'Your pick did not send (' + (c || 'network error') + '). Try again.', true); });
         return;
       }
       if (canDraw()) hostApply(d0.turn.team, pos);
