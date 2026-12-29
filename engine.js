@@ -1,16 +1,17 @@
 /* CCPL scoring engine: pure functions, no DOM. */
 (function (root) {
   var OVERS = 5, BPO = 6, MAXB = OVERS * BPO;
-  var isLegal = function (b) { return b.ex !== 'wd' && b.ex !== 'nb'; };
+  var isLegal = function (b) { return !!b.nr || (b.ex !== 'wd' && b.ex !== 'nb'); };
   var ballRuns = function (b) {
     var bat = b.bat || 0, x = b.exr || 0;
-    if (b.ex === 'wd') return 1 + x;
-    if (b.ex === 'nb') return 1 + bat + x;
+    if (b.ex === 'wd') return b.nr ? Math.max(1, x) : 1 + x;
+    if (b.ex === 'nb') return (b.nr ? (b.nm || 1) : 1) + bat + x;
     if (b.ex === 'b' || b.ex === 'lb') return x;
     return bat;
   };
   var bowlerConceded = function (b) { return (b.ex === 'b' || b.ex === 'lb') ? 0 : ballRuns(b); };
   var crossRuns = function (b) {
+    if (b.ex === 'wd' && b.nr) return 0;
     if (b.ex === 'wd' || b.ex === 'b' || b.ex === 'lb') return b.exr || 0;
     if (b.ex === 'nb') return (b.bat || 0) + (b.exr || 0);
     return b.bat || 0;
@@ -39,7 +40,7 @@
       var tot = ballRuns(b);
       r.runs += tot;
       if (b.ex === 'wd') r.extras.wd += tot;
-      else if (b.ex === 'nb') { r.extras.nb += 1; }
+      else if (b.ex === 'nb') { r.extras.nb += (b.nr ? (b.nm || 1) : 1); }
       else if (b.ex === 'b') r.extras.b += b.exr || 0;
       else if (b.ex === 'lb') r.extras.lb += b.exr || 0;
       if (b.ex !== 'wd') s.balls++;

@@ -211,7 +211,7 @@
   function cfgText(m) {
     var c = E.cfgOf(m), t = '';
     if (c.bpo !== 6 || c.ov1 !== 5 || c.ov2 !== 5) t = ' · ' + c.ov1 + (c.ov2 !== c.ov1 ? ' / ' + c.ov2 : '') + ' overs, ' + c.bpo + ' balls per over';
-    if (m.target) t += ' · revised target ' + m.target;
+    if (m.target) t += ' · revised target ' + m.target; if (m.noRebowl) t += ' · wide/no-ball: no extra ball, team marks';
     return t;
   }
   function startAt(m) { var mins = 420 + 55 * ((m.no || 1) - 1); return (mins >= 1440 ? 'Sun 7 Feb ' : 'Sat 6 Feb ') + String(m.slot || '').split(' – ')[0]; }
@@ -599,7 +599,7 @@
     var r = resolved(m0), m = m0;
     if (!r) return '<div class="card"><b>Teams not decided yet.</b><p class="muted">' + esc(m.rule || '') + '. This match opens after the matches before it are finished.</p></div>';
     var h = '<div class="card"><h3>' + esc(m.id) + ' · ' + esc(tname(r.a)) + ' v ' + esc(tname(r.b)) + '</h3><label>Toss won by</label><select id="tossW"><option value="' + r.a + '">' + esc(tname(r.a)) + '</option><option value="' + r.b + '">' + esc(tname(r.b)) + '</option></select><label>Chose to</label><select id="elect"><option value="bat">Bat first</option><option value="bowl">Bowl first</option></select></div>';
-    h += '<div class="card"><h3>Match length</h3><div class="row"><div><label>Overs per innings</label><select id="cfgOv">' + [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(function (n) { return '<option' + (n === 5 ? ' selected' : '') + '>' + n + '</option>'; }).join('') + '</select></div><div><label>Balls per over</label><select id="cfgBpo">' + [4, 5, 6].map(function (n) { return '<option' + (n === 6 ? ' selected' : '') + '>' + n + '</option>'; }).join('') + '</select></div></div><p class="muted">Standard CCPL: 5 overs of 6 balls. You can reduce the overs later if rain or time cuts the match short.</p></div>';
+    h += '<div class="card"><h3>Match length</h3><div class="row"><div><label>Overs per innings</label><select id="cfgOv">' + [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(function (n) { return '<option' + (n === 5 ? ' selected' : '') + '>' + n + '</option>'; }).join('') + '</select></div><div><label>Balls per over</label><select id="cfgBpo">' + [4, 5, 6].map(function (n) { return '<option' + (n === 6 ? ' selected' : '') + '>' + n + '</option>'; }).join('') + '</select></div></div><p class="muted">Standard CCPL: 5 overs of 6 balls. You can reduce the overs later if rain or time cuts the match short.</p><label class="chk"><input type="checkbox" id="cfgNoRe"> Organisers rule: no extra ball for a wide or no-ball. The ball counts, and the team gets marks instead (wide 1 to 4, no-ball 1 to 4 plus the batter\'s runs). Leave unticked for normal cricket rules.</label></div>';
     [r.a, r.b].forEach(function (tid) {
       var ps = T(tid).players || [];
       h += '<div class="card"><h3>Playing XI · ' + esc(tname(tid)) + '</h3>' + (ps.length ? ps.map(function (p, i) { return '<label class="chk"><input type="checkbox" class="xi" data-team="' + tid + '" value="' + esc(p.id) + '"' + (i < 11 ? ' checked' : '') + '> ' + esc(p.name) + ' <span class="muted">' + esc(p.role || 'Batter') + ' · ' + esc(p.course) + ' ' + esc(p.batch) + '</span></label>'; }).join('') : '<p class="muted">No players yet. Add the squad in Admin first.</p>') + '</div>';
@@ -627,13 +627,15 @@
     var bowlOpts = bowlXI.filter(function (p) { return p.id !== prevB; });
     h += '<div class="card"><div class="row"><div><label>Striker</label><select id="selS">' + opt(batOpts.filter(function (p) { return p.id !== n; }), s, 'Select') + '</select></div><div><label>Non-striker</label><select id="selN">' + opt(batOpts.filter(function (p) { return p.id !== s; }), n, 'Select') + '</select></div></div><label>Bowler (a different bowler from the last over)</label><select id="selB">' + opt(bowlOpts, bw, 'Select bowler') + '</select>';
     var ex = UI.ex;
-    var hint = ex === 'wd' ? 'Wide: tap extra runs run (0 for a plain wide)' : ex === 'nb' ? 'No-ball: tap runs off the bat' : ex === 'b' ? 'Bye: tap runs' : ex === 'lb' ? 'Leg bye: tap runs' : 'Tap runs scored';
-    h += '<p class="muted" style="margin-top:10px">' + hint + '</p><div class="pad">';
+    var nre = !!m.noRebowl, hint = ex === 'wd' ? (nre ? 'Wide (no extra ball): tap the marks for the team, 1 to 4' : 'Wide: tap extra runs run (0 for a plain wide)') : ex === 'nb' ? (nre ? 'No-ball (no extra ball): choose the team marks (1 to 4) below, then tap runs off the bat (they go to the batter)' : 'No-ball: tap runs off the bat') : ex === 'b' ? 'Bye: tap runs' : ex === 'lb' ? 'Leg bye: tap runs' : 'Tap runs scored';
+    h += '<p class="muted" style="margin-top:10px">' + hint + '</p>';
+    if (nre && ex === 'nb') { h += '<div class="row" style="gap:6px;align-items:center;margin-bottom:8px"><b style="font-size:13px">Team marks:</b>'; [1, 2, 3, 4].forEach(function (k) { h += '<button class="alt' + ((UI.nm || 1) === k ? ' on' : '') + '" data-act="nm" data-k="' + k + '" style="min-width:44px;' + ((UI.nm || 1) === k ? 'background:var(--orange);color:#1b1100' : '') + '">' + k + '</button>'; }); h += '</div>'; }
+    h += '<div class="pad">';
     [0, 1, 2, 3, 4, 5, 6].forEach(function (r) { h += '<button data-act="run" data-r="' + r + '" class="' + (r === 4 ? 'run4' : r === 6 ? 'run6' : '') + '">' + r + '</button>'; });
     h += '<button class="w" data-act="wicket">OUT</button>';
     [['wd', 'Wide'], ['nb', 'No ball'], ['b', 'Bye'], ['lb', 'Leg bye']].forEach(function (x) { h += '<button data-act="ex" data-x="' + x[0] + '" class="' + (ex === x[0] ? 'on' : '') + '">' + x[1] + '</button>'; });
     h += '</div><div class="row"><button class="alt" data-act="undo"' + (cur.balls.length || st.s2.balls.length ? '' : ' disabled') + '>' + (UI.undoArm ? 'Tap again to undo' : 'Undo last ball') + '</button><button class="alt" data-act="nr">' + (UI.nrArm ? 'Tap again: no result' : 'No result') + '</button></div></div>';
-    h += '<div class="card"><h3>Match settings</h3><p class="muted">Balls per over: ' + st.cfg.bpo + '. Use this if rain or time reduces the match.</p><div class="row"><div><label>Overs, innings 1</label><input id="setOv1" type="number" min="1" max="20" value="' + st.cfg.ov1 + '"></div><div><label>Overs, innings 2</label><input id="setOv2" type="number" min="1" max="20" value="' + st.cfg.ov2 + '"></div><div><label>Revised target (optional)</label><input id="setTarget" type="number" min="1" value="' + (m.target || '') + '" placeholder="auto"></div></div><p style="margin-top:10px"><button class="alt" data-act="saveSettings">Save settings</button></p></div>';
+    h += '<div class="card"><h3>Match settings</h3><p class="muted">Balls per over: ' + st.cfg.bpo + '. Use this if rain or time reduces the match.</p><div class="row"><div><label>Overs, innings 1</label><input id="setOv1" type="number" min="1" max="20" value="' + st.cfg.ov1 + '"></div><div><label>Overs, innings 2</label><input id="setOv2" type="number" min="1" max="20" value="' + st.cfg.ov2 + '"></div><div><label>Revised target (optional)</label><input id="setTarget" type="number" min="1" value="' + (m.target || '') + '" placeholder="auto"></div></div><label class="chk" style="margin-top:10px"><input type="checkbox" id="setNoRe"' + (m.noRebowl ? ' checked' : '') + '> Organisers rule: no extra ball for a wide or no-ball. The ball counts, and the team gets marks instead (wide 1 to 4, no-ball 1 to 4 plus the batter\'s runs).</label><p style="margin-top:10px"><button class="alt" data-act="saveSettings">Save settings</button></p></div>';
     if (cur.balls.length) h += '<div class="card"><h3>Batters</h3><table><tr><th>Batter</th><th class="n">R</th><th class="n">B</th></tr>' + cur.order.filter(function (id) { return !cur.batters[id].out; }).map(function (id) { var b = cur.batters[id]; return '<tr><td>' + esc(pname(id)) + '</td><td class="n">' + b.runs + '</td><td class="n">' + b.balls + '</td></tr>'; }).join('') + '</table></div>';
     if (UI.modal === 'wicket') h += wicketModal(m, st, d, s, n, bowlXI, bw);
     return h;
@@ -661,11 +663,14 @@
     if (prevOverBowler(curS) === bw) { toast('The same bowler cannot bowl two overs in a row. Choose another bowler.', true); return; }
     var b = { i: (m.balls || []).length, inn: st.inn, s: s, n: n, bw: bw, bat: 0, ex: UI.ex || null, exr: 0, t: Date.now() };
     var r = extra.r || 0;
+    if (m.noRebowl && (b.ex === 'wd' || b.ex === 'nb')) b.nr = 1;
+    if (b.nr && b.ex === 'nb') b.nm = UI.nm || 1;
     if (!b.ex) b.bat = r; else if (b.ex === 'nb') b.bat = r; else b.exr = r;
+    if (b.nr && b.ex === 'wd' && (r < 1 || r > 4)) { toast('Wide with no extra ball: choose 1, 2, 3 or 4 marks for the team', true); return; }
     if (b.ex === 'b' || b.ex === 'lb') { if (r < 1) { toast('Enter at least 1 run for a bye or leg bye', true); return; } }
     if (extra.w) { b.w = extra.w; }
     var next = clone(m); next.balls = next.balls || []; next.balls.push(b);
-    UI.sel = null; UI.ex = null; UI.modal = null; UI.undoArm = false;
+    UI.sel = null; UI.ex = null; UI.nm = 1; UI.modal = null; UI.undoArm = false;
     save('match', next);
   }
 
@@ -874,7 +879,7 @@
       if (!(o1 >= 1 && o2 >= 1 && o1 <= 20 && o2 <= 20)) { toast('Overs must be between 1 and 20', true); return; }
       if (Math.ceil(sm.s1.legal / cf.bpo) > o1 && sm.s1.legal > o1 * cf.bpo) { toast('Innings 1 has already used more overs than that', true); return; }
       if (sm.s2.legal > o2 * cf.bpo) { toast('Innings 2 has already used more overs than that', true); return; }
-      var nm = clone(mm); nm.ov1 = o1; nm.ov2 = o2; if (tg) nm.target = +tg; else delete nm.target; save('match', nm); toast('Match settings saved'); return;
+      var nm = clone(mm); nm.ov1 = o1; nm.ov2 = o2; if ($('#setNoRe').checked) nm.noRebowl = true; else delete nm.noRebowl; if (tg) nm.target = +tg; else delete nm.target; save('match', nm); toast('Match settings saved'); return;
     }
     if (a === 'impParse') { var tx = $('#impText').value; if (!tx.trim()) { toast('Choose the CSV file or paste the rows first', true); return; } importParse(tx); schedule(true); return; }
     if (a === 'impGo') { importGo(); return; }
@@ -945,9 +950,10 @@
       if (xi[r.a].length < 2 || xi[r.b].length < 2) { toast('Add the squads in Admin and tick the playing XI', true); return; }
       if (xi[r.a].length > 11 || xi[r.b].length > 11) { toast('Choose 11 players or fewer for each team', true); return; }
       var tw = $('#tossW').value, el2 = $('#elect').value, next = clone(m);
-      next.ov1 = next.ov2 = +$('#cfgOv').value; next.bpo = +$('#cfgBpo').value; next.teamA = r.a; next.teamB = r.b; next.toss = tw; next.elected = el2; next.xi = xi; next.bat1 = el2 === 'bat' ? tw : (tw === r.a ? r.b : r.a); next.status = 'live'; next.balls = [];
+      if ($('#cfgNoRe') && $('#cfgNoRe').checked) next.noRebowl = true; next.ov1 = next.ov2 = +$('#cfgOv').value; next.bpo = +$('#cfgBpo').value; next.teamA = r.a; next.teamB = r.b; next.toss = tw; next.elected = el2; next.xi = xi; next.bat1 = el2 === 'bat' ? tw : (tw === r.a ? r.b : r.a); next.status = 'live'; next.balls = [];
       save('match', next); return;
     }
+    if (a === 'nm') { UI.nm = +el.getAttribute('data-k') || 1; keepSel(); schedule(true); return; }
     if (a === 'ex') { var x = el.getAttribute('data-x'); UI.ex = UI.ex === x ? null : x; keepSel(); schedule(true); return; }
     if (a === 'run') { keepSel(); recordBall(m, { r: +el.getAttribute('data-r') }); return; }
     if (a === 'wicket') { keepSel(); if (!$('#selS').value || !$('#selN').value || !$('#selB').value) { toast('Select striker, non-striker and bowler first', true); return; } UI.modal = 'wicket'; schedule(true); return; }
