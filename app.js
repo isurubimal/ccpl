@@ -503,6 +503,65 @@
     save('match', next);
   }
 
+
+  /* ---------- import players from the Google Form sheet ---------- */
+  function parseCSV(t) {
+    var delim = (t.split('\n')[0].indexOf('\t') >= 0 && t.split('\n')[0].indexOf(',') < 0) ? '\t' : ',';
+    var rows = [], row = [], cur = '', q = false;
+    for (var i = 0; i < t.length; i++) {
+      var c = t[i];
+      if (q) { if (c === '"') { if (t[i + 1] === '"') { cur += '"'; i++; } else q = false; } else cur += c; }
+      else if (c === '"') q = true;
+      else if (c === delim) { row.push(cur); cur = ''; }
+      else if (c === '\n' || c === '\r') { if (c === '\r' && t[i + 1] === '\n') i++; row.push(cur); cur = ''; if (row.some(function (x) { return x.trim(); })) rows.push(row); row = []; }
+      else cur += c;
+    }
+    row.push(cur); if (row.some(function (x) { return x.trim(); })) rows.push(row);
+    return rows;
+  }
+  function normCourse(v) { v = (v || '').toLowerCase(); if (/quantity|\bqs\b/.test(v)) return 'QS'; if (/building services|\bbst\b/.test(v)) return 'BST'; if (/construction|\bct\b/.test(v)) return 'CT'; return ''; }
+  function normRole(v) { v = (v || '').toLowerCase(); if (/keep|\bwk\b/.test(v)) return 'Wicket-keeper'; if (/all/.test(v)) return 'All-rounder'; if (/bowl/.test(v)) return 'Bowler'; return 'Batter'; }
+  function normCollege(v) { v = (v || '').toLowerCase(); var f = ''; COLLEGES.forEach(function (c) { if (v.indexOf(c.toLowerCase()) >= 0) f = c; }); return f; }
+  function importParse(text) {
+    var rows = parseCSV(text);
+    if (rows.length < 2) { toast('No data rows found. Paste the whole sheet including the header row.', true); return; }
+    var head = rows[0].map(function (x) { return x.toLowerCase(); });
+    function col(re, not) { for (var i = 0; i < head.length; i++) if (re.test(head[i]) && !(not && not.test(head[i]))) return i; return -1; }
+    var cn = col(/full name|^name|player name|name/, /company|team|college/), cc = col(/college|university/), ck = col(/course|degree|program/), cb = col(/batch|intake|year/, /experience|working|work/), cr = col(/role|batter|bowler|speciality|specialty|playing/);
+    if (cn < 0) { toast('Could not find a "Full Name" column', true); return; }
+    var seen = {}, out = [];
+    rows.slice(1).forEach(function (r) {
+      var name = (r[cn] || '').trim(); if (!name || seen[name.toLowerCase()]) return; seen[name.toLowerCase()] = 1;
+      var by = /(\d{4}(?:\/\d{2,4})?)/.exec(cb >= 0 ? r[cb] || '' : '');
+      out.push({ name: name, college: cc >= 0 ? normCollege(r[cc]) : '', course: ck >= 0 ? normCourse(r[ck]) : '', batch: by ? by[1] : (cb >= 0 ? (r[cb] || '').trim() : ''), role: cr >= 0 ? normRole(r[cr]) : 'Batter', team: '' });
+    });
+    var load = {}; Object.keys(S.teams).forEach(function (t) { load[t] = (S.teams[t].players || []).length; });
+    var existing = {}; Object.keys(S.teams).forEach(function (t) { (S.teams[t].players || []).forEach(function (p) { existing[p.name.toLowerCase()] = 1; }); });
+    out = out.filter(function (p) { return !existing[p.name.toLowerCase()]; });
+    out.forEach(function (p) { var ts = Object.keys(S.teams).sort().filter(function (t) { return S.teams[t].college === p.college && load[t] < 15; }); if (ts.length) { p.team = ts[0]; load[ts[0]]++; } });
+    UI.imp = { rows: out };
+    toast(out.length + ' new players found');
+  }
+  function importGo() {
+    var rows = (UI.imp && UI.imp.rows) || [], by = {}, n = 0, skipped = 0;
+    rows.forEach(function (p) { if (!p.team) { skipped++; return; } (by[p.team] = by[p.team] || []).push(p); });
+    Object.keys(by).forEach(function (t) {
+      var team = clone(S.teams[t]); team.players = team.players || [];
+      by[t].forEach(function (p) { if (team.players.length >= 15) { skipped++; return; } team.players.push({ id: t + '-' + Date.now().toString(36) + n, name: p.name, course: p.course || 'QS', batch: p.batch, role: p.role, photo: null }); n++; });
+      DRAFT[t] = null; save('team', team);
+    });
+    UI.imp = null; toast(n + ' players added' + (skipped ? ', ' + skipped + ' skipped (no team or squad full)' : ''));
+  }
+  function importCard() {
+    var h = '<div class="card"><h3>Import players from the Google Form</h3><p class="muted">In the form, open Responses &gt; Link to Sheets. In the sheet: File &gt; Download &gt; CSV. Choose that file here, or paste the sheet rows below. Photos cannot be imported; add them on each player afterwards.</p><input type="file" accept=".csv,text/csv,.tsv,text/plain" id="impFile" data-imp="file"><label>or paste the rows (with the header row)</label><textarea id="impText" placeholder="Full Name, University College, Course, Batch, ..."></textarea><p style="margin-top:10px"><button data-act="impParse">Read players</button></p>';
+    var rows = UI.imp && UI.imp.rows;
+    if (rows) {
+      var teams = Object.keys(S.teams).sort();
+      h += rows.length ? '<h3 style="margin-top:14px">' + rows.length + ' new players. Check the team for each one.</h3><div class="scroll"><table><tr><th>Name</th><th>College</th><th>Course</th><th>Batch</th><th>Role</th><th>Team</th></tr>' + rows.map(function (p, i) { return '<tr><td>' + esc(p.name) + '</td><td>' + esc(p.college || '?') + '</td><td>' + esc(p.course || '?') + '</td><td>' + esc(p.batch) + '</td><td>' + esc(p.role) + '</td><td><select data-ri="' + i + '"><option value="">Do not add</option>' + teams.map(function (t) { return '<option value="' + t + '"' + (p.team === t ? ' selected' : '') + '>' + esc(S.teams[t].name + (S.teams[t].college ? ' (' + S.teams[t].college + ')' : '')) + '</option>'; }).join('') + '</select></td></tr>'; }).join('') + '</table></div><p style="margin-top:10px"><button class="org" data-act="impGo">Add these players</button></p>' : '<p class="muted">Nothing new to add (everyone is already in a squad).</p>';
+    }
+    return h + '</div>';
+  }
+
   /* ---------- admin ---------- */
   function draft(k) {
     if (!DRAFT[k]) { var t = S.teams[k]; DRAFT[k] = { name: t.name, college: t.college || '', players: clone(t.players || []) }; }
@@ -547,6 +606,7 @@
     if (S.mode === 'local') h += '<div class="card"><b>Practice mode.</b> <span class="muted">Changes stay on this device.</span></div>';
     h += '<div class="card"><h3>Live stream footer</h3><label>Stream name</label><input id="cfgLabel" value="' + esc(c.streamLabel || 'CD Sports Live') + '"><label>Stream link (Facebook or YouTube live, must start with https://)</label><input id="cfgUrl" value="' + esc(c.streamUrl || '') + '" placeholder="https://www.facebook.com/…"><p style="margin-top:12px"><button data-act="saveCfg">Save stream link</button></p></div>';
     if (!Object.keys(S.matches).length || !Object.keys(S.teams).length) h += '<div class="card"><h3>Set up the tournament</h3><p class="muted">Creates the 10 teams and all 23 fixtures. Run this once.</p><button class="org" data-act="seed">Create teams and fixtures</button></div>';
+    h += importCard();
     h += '<h3>Teams and squads</h3><p class="muted">Add up to 15 players per team with a role and a photo. Photos are shrunk automatically.</p><div class="grid">';
     Object.keys(S.teams).sort().forEach(function (k) {
       var t = S.teams[k], d = draft(k);
@@ -565,12 +625,17 @@
     var a = el.getAttribute('data-act'), m = UI.scoreMatch && S.matches[UI.scoreMatch];
     if (a === 'login') { firebase.auth().signInWithEmailAndPassword($('#liEmail').value.trim(), $('#liPass').value).catch(function () { toast('Wrong email or password', true); }); return; }
     if (a === 'logout') { firebase.auth().signOut(); return; }
+    if (a === 'impParse') { var tx = $('#impText').value; if (!tx.trim()) { toast('Choose the CSV file or paste the rows first', true); return; } importParse(tx); schedule(true); return; }
+    if (a === 'impGo') { importGo(); return; }
     if (a === 'drawStart') { save('draw', newDraw(false)); toast('Draw started'); return; }
     if (a === 'capJoin') {
       var ct = $('#capTeam').value, cc = $('#capCode').value.trim();
       if (!ct || cc.length < 4) { toast('Choose your team and type your 4 digit code', true); return; }
       var au = firebase.auth(), go = au.currentUser ? Promise.resolve() : au.signInAnonymously();
-      go.then(function () { UI.captain = { team: ct, code: cc }; try { localStorage.setItem('ccpl-cap', JSON.stringify(UI.captain)); } catch (x) { } schedule(true); }).catch(function () { toast('Could not connect. Check your internet.', true); });
+      go.then(function () { UI.captain = { team: ct, code: cc }; try { localStorage.setItem('ccpl-cap', JSON.stringify(UI.captain)); } catch (x) { } schedule(true); }).catch(function (err) {
+        var c = (err && err.code) || '';
+        toast(c === 'auth/operation-not-allowed' ? 'Anonymous sign-in is switched off. In Firebase: Authentication > Sign-in method > Anonymous > Enable.' : c === 'auth/network-request-failed' ? 'No internet connection. Check your data or Wi-Fi.' : c === 'auth/api-key-not-valid.-please-pass-a-valid-api-key.' || c === 'auth/invalid-api-key' ? 'The Firebase settings in firebase-config.js are wrong.' : 'Could not join (' + (c || 'unknown error') + ').', true);
+      });
       return;
     }
     if (a === 'capLeave') { UI.captain = null; try { localStorage.removeItem('ccpl-cap'); } catch (x) { } schedule(true); e.preventDefault(); return; }
@@ -654,6 +719,9 @@
   }
   function keepSel() { var a = $('#selS'); if (a) UI.sel = { s: a.value || null, n: $('#selN').value || null, bw: $('#selB').value || null }; }
   function onInput(e) {
+    var el0 = e.target;
+    if (el0.getAttribute && el0.getAttribute('data-ri') !== null && el0.getAttribute('data-ri') !== undefined && UI.imp) { UI.imp.rows[+el0.getAttribute('data-ri')].team = el0.value; return; }
+    if (el0.id === 'impFile' && el0.files && el0.files[0]) { var fr = new FileReader(); fr.onload = function () { importParse(String(fr.result)); schedule(true); }; fr.readAsText(el0.files[0]); return; }
     var el = e.target, k = el.getAttribute && el.getAttribute('data-team');
     if (!k) return;
     if (el.getAttribute('data-photo')) { uploadPhoto(el); return; }
@@ -688,7 +756,7 @@
   document.addEventListener('change', onChange);
   document.addEventListener('input', onInput);
   document.addEventListener('change', onInput);
-  window.CCPLApp = { S: S, UI: UI, E: E, viewDraw: function () { return viewDraw(); }, hostApply: hostApply };
+  window.CCPLApp = { S: S, UI: UI, E: E, viewDraw: function () { return viewDraw(); }, hostApply: hostApply, importParse: importParse };
   try { UI.captain = JSON.parse(localStorage.getItem('ccpl-cap') || 'null'); } catch (x) { }
   route(); connect();
 })();
