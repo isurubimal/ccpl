@@ -7,7 +7,7 @@
   var COURSES = ['QS', 'BST', 'CT'];
   var ROLES = ['Batter', 'Bowler', 'All-rounder', 'Wicket-keeper'];
   var DRAFT = {};
-  var DRAW_SECS = 60;
+  var DRAW_SECS = 30;
   var S = { teams: {}, matches: {}, config: {}, draw: null, loaded: { teams: false, matches: false, config: false }, mode: 'local' };
   var UI = { player: null, pq: '', pteam: '', psort: 'runs', drawTeam: null, turn: null, route: 'live', openMatch: null, scoreMatch: null, sel: null, ex: null, modal: null, undoArm: false, nrArm: false, resetArm: false };
   var db = null, loadTimer = null;
