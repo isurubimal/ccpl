@@ -7,20 +7,20 @@
   var COURSES = ['QS', 'BST', 'CT'];
   var ROLES = ['Batter', 'Bowler', 'All-rounder', 'Wicket-keeper'];
   var DRAFT = {};
-  var S = { teams: {}, matches: {}, config: {}, loaded: { teams: false, matches: false, config: false }, mode: 'local' };
-  var UI = { route: 'live', openMatch: null, scoreMatch: null, sel: null, ex: null, modal: null, undoArm: false, nrArm: false, resetArm: false };
+  var DRAW_SECS = 60;
+  var S = { teams: {}, matches: {}, config: {}, draw: null, loaded: { teams: false, matches: false, config: false }, mode: 'local' };
+  var UI = { drawTeam: null, turn: null, route: 'live', openMatch: null, scoreMatch: null, sel: null, ex: null, modal: null, undoArm: false, nrArm: false, resetArm: false };
   var db = null, loadTimer = null;
 
   /* ---------- fixtures ---------- */
-  var LEAGUE = ['T01 T02', 'T06 T07', 'T03 T04', 'T08 T09', 'T01 T05', 'T06 T10', 'T02 T03', 'T07 T08', 'T04 T05', 'T09 T10', 'T01 T03', 'T06 T08', 'T02 T04', 'T07 T09', 'T05 T10'];
+  var LEAGUE = E.LEAGUE_SLOTS;
   var KO = [['Quarter-final 1', '1st v 8th'], ['Quarter-final 2', '4th v 5th'], ['Quarter-final 3', '2nd v 7th'], ['Quarter-final 4', '3rd v 6th'], ['Semi-final 1', 'Winner QF1 v Winner QF2'], ['Semi-final 2', 'Winner QF3 v Winner QF4'], ['Third place', 'Loser SF1 v Loser SF2'], ['Final', 'Winner SF1 v Winner SF2']];
   function tm(x) { x %= 1440; return ('0' + Math.floor(x / 60)).slice(-2) + ':' + ('0' + (x % 60)).slice(-2); }
   function slot(i) { var a = 420 + 55 * i; return tm(a) + ' – ' + tm(a + 45); }
   function seedMatches() {
     var out = [];
     LEAGUE.forEach(function (p, i) {
-      var t = p.split(' ');
-      out.push({ id: 'M' + ('0' + (i + 1)).slice(-2), no: i + 1, stage: 'League', slot: slot(i), teamA: t[0], teamB: t[1], status: 'upcoming', balls: [] });
+      out.push({ id: 'M' + ('0' + (i + 1)).slice(-2), no: i + 1, stage: 'League', round: Math.floor(i / 5) + 1, slot: slot(i), teamA: 'T' + ('0' + p[0]).slice(-2), teamB: 'T' + ('0' + p[1]).slice(-2), status: 'upcoming', balls: [] });
     });
     KO.forEach(function (k, j) {
       var i = 15 + j;
@@ -40,17 +40,17 @@
     var t = $('#toast'); t.innerHTML = '<div class="toast' + (err ? ' err' : '') + '">' + esc(msg) + '</div>';
     clearTimeout(toast.h); toast.h = setTimeout(function () { t.innerHTML = ''; }, err ? 6000 : 2200);
   }
-  function localSave() { try { localStorage.setItem('ccpl-local', JSON.stringify({ t: S.teams, m: S.matches, c: S.config })); } catch (e) { } }
+  function localSave() { try { localStorage.setItem('ccpl-local', JSON.stringify({ t: S.teams, m: S.matches, c: S.config, d: S.draw })); } catch (e) { } }
   function localLoad() {
-    try { var d = JSON.parse(localStorage.getItem('ccpl-local') || 'null'); if (d) { S.teams = d.t || {}; S.matches = d.m || {}; S.config = d.c || {}; } } catch (e) { }
+    try { var d = JSON.parse(localStorage.getItem('ccpl-local') || 'null'); if (d) { S.teams = d.t || {}; S.matches = d.m || {}; S.config = d.c || {}; S.draw = d.d || null; } } catch (e) { }
     S.loaded = { teams: true, matches: true, config: true };
   }
   function save(kind, obj) {
     var key = kind === 'team' ? 'teams' : kind === 'match' ? 'matches' : 'config';
-    if (kind === 'config') S.config = obj; else S[key][obj.id] = obj;
+    if (kind === 'config') S.config = obj; else if (kind === 'draw') S.draw = obj; else S[key][obj.id] = obj;
     schedule();
     if (db) {
-      var ref = kind === 'config' ? db.doc('ccpl/config') : db.doc(key + '/' + obj.id);
+      var ref = kind === 'config' ? db.doc('ccpl/config') : kind === 'draw' ? db.doc('ccpl/draw') : db.doc(key + '/' + obj.id);
       return Promise.resolve(ref.set(clone(obj))).catch(function (e) { toast('Could not save. Check that you are signed in as an organiser.', true); });
     }
     localSave(); return Promise.resolve();
@@ -61,12 +61,28 @@
     var app = firebase.initializeApp(window.CCPL_FIREBASE);
     db = firebase.firestore();
     var auth = firebase.auth();
-    auth.onAuthStateChanged(function (u) { S.user = u || null; S.authReady = true; schedule(true); });
+    auth.onAuthStateChanged(function (u) {
+      S.user = (u && !u.isAnonymous) ? u : null; S.authReady = true;
+      if (S.user && !S.hostOn) { S.hostOn = true; startHost(); }
+      schedule(true);
+    });
     loadTimer = setTimeout(function () { if (!(S.loaded.teams && S.loaded.matches && S.loaded.config)) { S.loadFail = true; schedule(); } }, 10000);
     var onErr = function () { S.loadFail = true; schedule(); };
     db.collection('teams').onSnapshot(function (snap) { var o = {}; snap.docs.forEach(function (x) { o[x.id] = clone(x.data()); }); S.teams = o; S.loaded.teams = true; schedule(); }, onErr);
     db.collection('matches').onSnapshot(function (snap) { var o = {}; snap.docs.forEach(function (x) { o[x.id] = clone(x.data()); }); S.matches = o; S.loaded.matches = true; schedule(); }, onErr);
     db.doc('ccpl/config').onSnapshot(function (snap) { S.config = snap.exists ? clone(snap.data()) : {}; S.loaded.config = true; schedule(); }, onErr);
+    db.doc('ccpl/draw').onSnapshot(function (snap) { S.draw = snap.exists ? clone(snap.data()) : null; schedule(); }, function () { });
+  }
+  function startHost() {
+    db.collection('picks').onSnapshot(function (snap) {
+      snap.docChanges().forEach(function (ch) {
+        if (ch.type === 'removed') return;
+        var p = ch.doc.data(), team = ch.doc.id, d = S.draw;
+        if (d && d.turn && d.turn.team === team && d.turn.seq === p.seq && !d.slots[team]) hostApply(team, p.pos);
+        ch.doc.ref.delete().catch(function () { });
+      });
+    }, function () { });
+    db.doc('ccpl/codes').onSnapshot(function (sn) { S.codes = sn.exists ? clone(sn.data()) : null; schedule(); }, function () { });
   }
   function loginCard() {
     return '<div class="card"><h3>Organiser sign-in</h3><p class="muted">Only the scorers and organisers can score or edit. Everyone else can watch live.</p><label>Email</label><input id="liEmail" type="email" autocomplete="username"><label>Password</label><input id="liPass" type="password" autocomplete="current-password"><p style="margin-top:12px"><button data-act="login">Sign in</button></p></div>';
@@ -84,6 +100,7 @@
       db.collection('teams').onSnapshot(function (snap) { var o = {}; snap.docs.forEach(function (x) { o[x.id] = clone(x.data()); }); S.teams = o; S.loaded.teams = true; schedule(); }, onErr);
       db.collection('matches').onSnapshot(function (snap) { var o = {}; snap.docs.forEach(function (x) { o[x.id] = clone(x.data()); }); S.matches = o; S.loaded.matches = true; schedule(); }, onErr);
       db.doc('ccpl/config').onSnapshot(function (snap) { S.config = snap.exists ? clone(snap.data()) : {}; S.loaded.config = true; schedule(); }, onErr);
+      db.doc('ccpl/draw').onSnapshot(function (snap) { S.draw = snap.exists ? clone(snap.data()) : null; schedule(); }, function () { });
     }).catch(function () { db = null; S.mode = 'local'; localLoad(); schedule(); });
   }
 
@@ -145,7 +162,7 @@
   function plist(team, ids) { var all = allPlayers(); return (ids || (T(team).players || []).map(function (p) { return p.id; })).map(function (id) { return all[id] || { id: id, name: id }; }); }
 
   /* ---------- views ---------- */
-  var ROUTES = [['live', 'Live'], ['matches', 'Matches'], ['table', 'Points table'], ['stats', 'Awards & stats'], ['teams', 'Teams'], ['scoring', 'Scorer'], ['admin', 'Admin']];
+  var ROUTES = [['live', 'Live'], ['matches', 'Matches'], ['table', 'Points table'], ['draw', 'Team draw'], ['stats', 'Awards & stats'], ['teams', 'Teams'], ['scoring', 'Scorer'], ['admin', 'Admin']];
   function renderNav() { $('#nav').innerHTML = ROUTES.map(function (r) { return '<a href="#' + r[0] + '" class="' + (UI.route === r[0] ? 'on' : '') + '">' + r[1] + '</a>'; }).join(''); }
   function renderStream() {
     var c = S.config || {}, url = /^https:\/\//.test(c.streamUrl || '') ? c.streamUrl : '';
@@ -194,7 +211,7 @@
     if (UI.openMatch && S.matches[UI.openMatch]) return scorecard(S.matches[UI.openMatch]);
     var h = '<h2>All 23 matches</h2><div class="card scroll"><table><tr><th>#</th><th>Start</th><th>Match</th><th>Stage</th><th>Status</th></tr>';
     matchList().forEach(function (m) {
-      h += '<tr><td><a href="#matches" data-act="open" data-id="' + esc(m.id) + '">' + esc(m.id) + '</a></td><td>' + esc(m.slot) + '</td><td><b>' + esc(matchTitle(m)) + '</b>' + (m.status === 'done' ? '<br><span class="muted">' + esc(resText(m.result)) + '</span>' : '') + '</td><td>' + esc(m.stage) + '</td><td><span class="pill ' + m.status + '">' + esc(m.status) + '</span></td></tr>';
+      h += '<tr><td><a href="#matches" data-act="open" data-id="' + esc(m.id) + '">' + esc(m.id) + '</a></td><td>' + esc(m.slot) + '</td><td><b>' + esc(matchTitle(m)) + '</b>' + (m.status === 'done' ? '<br><span class="muted">' + esc(resText(m.result)) + '</span>' : '') + '</td><td>' + esc(m.stage + (m.round ? ' · Round ' + m.round : '')) + '</td><td><span class="pill ' + m.status + '">' + esc(m.status) + '</span></td></tr>';
     });
     return h + '</table></div><p class="muted">Matches run from 07:00 to about 04:00 the next morning, under floodlights after sunset.</p>';
   }
@@ -298,6 +315,107 @@
     return h + '</div>';
   }
 
+
+  /* ---------- team draw ---------- */
+  var drawTimer = null;
+  function canDraw() { return S.mode !== 'fb' || !!S.user; }
+  function slotTeam(d, n) { var t = null; Object.keys(d.slots).forEach(function (k) { if (d.slots[k] === n) t = k; }); return t; }
+  function evText(ev) {
+    if (!ev) return '';
+    if (ev.type === 'ok') return tname(ev.team) + ' drew chit number ' + ev.slot;
+    if (ev.type === 'conflict') return tname(ev.team) + ' drew ' + ev.slot + ', but would play ' + tname(ev.sib) + ' in round 1. Chit returned and all chits mixed again. Draw again.';
+    if (ev.type === 'swap') return tname(ev.team) + ' drew the last chit, which clashed with ' + tname(E.siblingOf(S.teams, ev.team)) + '. Swapped with ' + tname(ev.with) + ': ' + tname(ev.team) + ' is now number ' + ev.slot + '.';
+    if (ev.type === 'undo') return 'Last pick undone';
+    return '';
+  }
+  function nextTeam(d) { var o = d.order || []; for (var i = 0; i < o.length; i++) if (!d.slots[o[i]]) return o[i]; return null; }
+  function seeTurn(d) {
+    if (!d.turn) return;
+    if (!UI.turnSeen || UI.turnSeen.seq !== d.turn.seq) { UI.turnSeen = { seq: d.turn.seq, at: Date.now() }; UI.sent = null; }
+  }
+  function turnLeft() { return UI.turnSeen ? Math.max(0, DRAW_SECS - Math.floor((Date.now() - UI.turnSeen.at) / 1000)) : DRAW_SECS; }
+  function tickTurn() {
+    var el = $('#turnClock'); if (!el) { clearInterval(drawTimer); drawTimer = null; return; }
+    var left = turnLeft(); el.textContent = left > 0 ? left : 'Time is up';
+    el.style.color = left > 5 ? 'var(--navy)' : 'var(--bad)';
+    var bt = $('#autoBtn'); if (bt) bt.style.display = left === 0 ? '' : 'none';
+  }
+  function capTurn(d) { return S.mode === 'fb' && UI.captain && d.turn && d.turn.team === UI.captain.team && UI.sent !== d.turn.seq; }
+  function chitsHtml(d, enabled) {
+    return '<div class="chits">' + d.chits.map(function (v, i) { return v == null ? '<button class="chit used" disabled>✓</button>' : '<button class="chit" data-act="chit" data-pos="' + i + '"' + (enabled ? '' : ' disabled') + '>?</button>'; }).join('') + '</div>';
+  }
+  function viewDraw() {
+    var d = S.draw, ids = Object.keys(S.teams).sort(), errs = E.drawValidate(S.teams), host = canDraw();
+    var h = '<h2>Team draw</h2><p class="muted">Each captain picks a chit from their own phone. The number is the team\'s place in the fixtures. Two teams from the same University College cannot meet in round 1.</p>';
+    if (!d) {
+      h += '<div class="card"><h3>Before the draw</h3>' + (errs.length ? '<p><b>Fix these first (Admin):</b></p>' + errs.map(function (x) { return '<div class="leader">' + esc(x) + '</div>'; }).join('') : '<p>All 10 teams are ready: 5 colleges with 2 teams each.</p>');
+      if (!host) h += '<p class="muted">The organiser starts the draw. Captains: come back to this page when it starts.</p>';
+      else h += '<p style="margin-top:12px"><button class="org" data-act="drawStart"' + (errs.length ? ' disabled' : '') + '>Start the draw</button></p>';
+      return h + '</div>';
+    }
+    seeTurn(d);
+    var undrawn = ids.filter(function (t) { return !d.slots[t]; }), done = undrawn.length === 0;
+    if (d.last && d.last.type !== 'undo') h += '<div class="award"><small>LATEST</small><div class="nm">' + esc(evText(d.last)) + '</div></div><div style="height:12px"></div>';
+    // captain card
+    if (S.mode === 'fb' && !d.applied) {
+      if (!UI.captain) {
+        h += '<div class="card"><h3>I am a captain</h3><label>My team</label><select id="capTeam"><option value="">Select</option>' + ids.map(function (t) { return '<option value="' + t + '">' + esc(tname(t) + (S.teams[t].college ? ' (' + S.teams[t].college + ')' : '')) + '</option>'; }).join('') + '</select><label>My code (from the organiser)</label><input id="capCode" inputmode="numeric" maxlength="4" placeholder="4 digits"><p style="margin-top:12px"><button data-act="capJoin">Join the draw</button></p></div>';
+      } else {
+        var mine = d.slots[UI.captain.team];
+        h += '<div class="card"><b>Captain of ' + esc(tname(UI.captain.team)) + '</b> <a href="#draw" data-act="capLeave">(not you?)</a>' + (mine ? '<p>You drew number <b>' + mine + '</b>.</p>' : '') + '</div>';
+      }
+    }
+    // current turn
+    if (d.turn && !done && !d.applied) {
+      var t = d.turn.team, mineTurn = capTurn(d), hostPick = host && (S.mode !== 'fb' || turnLeft() === 0);
+      h += '<div class="card" style="border:2px solid var(--orange)"><h3>' + (UI.captain && UI.captain.team === t ? 'YOUR TURN' : 'Now drawing') + ': ' + esc(tname(t)) + '</h3><p class="muted">' + esc(T(t).college || '') + ' · ' + undrawn.length + ' captain(s) left</p>';
+      h += '<div class="big" id="turnClock" style="text-align:center;margin:10px 0">' + (turnLeft() || 'Time is up') + '</div>';
+      if (mineTurn) h += '<p style="text-align:center"><b>Tap a chit to pick it. You have at least ' + DRAW_SECS + ' seconds.</b></p>';
+      else if (UI.captain && UI.captain.team === t && UI.sent === d.turn.seq) h += '<p style="text-align:center"><b>Chit sent. Waiting for the result…</b></p>';
+      else h += '<p style="text-align:center" class="muted">Waiting for the captain to choose.</p>';
+      if (host) h += '<p style="text-align:center"><button class="alt" id="autoBtn" data-act="auto" style="display:' + (turnLeft() === 0 ? '' : 'none') + '">Time is up: pick a chit for the captain</button></p>';
+      h += chitsHtml(d, mineTurn || (host && S.mode !== 'fb')) + '</div>';
+      if (!drawTimer) drawTimer = setInterval(tickTurn, 250);
+    } else if (!done && !d.applied) h += '<div class="card"><b>Draw paused.</b></div>';
+    h += '<div class="card"><h3>Round 1 matches</h3>';
+    for (var n = 1; n <= 9; n += 2) {
+      var a = slotTeam(d, n), b = slotTeam(d, n + 1);
+      h += '<div class="leader"><span><b>' + (a ? esc(tname(a)) : 'Place ' + n + ' (waiting)') + '</b><span class="muted">' + (a ? esc(T(a).college) + ' · ' : '') + 'number ' + n + '</span></span><span class="muted">v</span><span style="text-align:right"><b>' + (b ? esc(tname(b)) : 'Place ' + (n + 1) + ' (waiting)') + '</b><span class="muted">' + (b ? esc(T(b).college) + ' · ' : '') + 'number ' + (n + 1) + '</span></span></div>';
+    }
+    h += '</div>';
+    if (d.order && !done) h += '<div class="card"><h3>Order of captains</h3><p class="muted">' + d.order.map(function (t, i) { return (d.slots[t] ? '✓ ' : (d.turn && d.turn.team === t ? '▶ ' : '')) + (i + 1) + '. ' + esc(tname(t)); }).join(' · ') + '</p></div>';
+    if (done) {
+      if (d.applied) h += '<div class="card"><b>Draw locked.</b> All 15 league fixtures use this draw. See <a href="#matches">Matches</a>.</div>';
+      else if (host) h += '<div class="card"><b>All captains have drawn.</b><p class="muted">Lock the draw to update the 15 league fixtures (3 rounds of 5 matches). This only works before any match has started.</p><button class="org" data-act="drawApply">Lock draw and create fixtures</button></div>';
+      else h += '<div class="card"><b>All captains have drawn.</b> <span class="muted">The organiser will lock the fixtures.</span></div>';
+    }
+    if (host && !d.applied) {
+      if (S.mode === 'fb' && S.codes) h += '<div class="card"><h3>Captain codes (send each captain only their own)</h3><textarea readonly rows="6">' + esc(ids.map(function (t) { return tname(t) + (S.teams[t].college ? ' (' + S.teams[t].college + ')' : '') + ': ' + (S.codes[t] || '----'); }).join('\n')) + '</textarea><p class="muted">Captains open the site, go to Team draw, choose their team and type their code.</p></div>';
+      h += '<div class="row"><button class="alt" data-act="drawUndo"' + (d.stack.length ? '' : ' disabled') + '>' + (UI.undoArm ? 'Tap again to undo' : 'Undo last pick') + '</button><button class="alt" data-act="drawReset">' + (UI.resetArm ? 'Tap again to reset draw' : 'Reset the whole draw') + '</button></div>';
+    }
+    var lg = d.log.filter(function (x) { return x.type !== 'undo'; }).slice().reverse();
+    if (lg.length) h += '<div class="card" style="margin-top:14px"><h3>Draw history</h3>' + lg.map(function (x) { return '<div class="leader">' + esc(evText(x)) + '</div>'; }).join('') + '</div>';
+    return h;
+  }
+  function newDraw(keepCodes) {
+    var rnd = rndFn(), nd = E.drawNew(rnd), ids = Object.keys(S.teams).sort();
+    nd.order = E.shuffle(ids, rnd); nd.turn = { team: nd.order[0], seq: 1 };
+    if (S.mode === 'fb' && db && !(keepCodes && S.codes)) {
+      var codes = { id: 'codes' }; ids.forEach(function (t) { codes[t] = String(1000 + Math.floor(rnd() * 9000)); });
+      S.codes = codes; db.doc('ccpl/codes').set(codes).catch(function () { toast('Could not save captain codes', true); });
+    }
+    return nd;
+  }
+  function hostApply(team, pos) {
+    var d = S.draw; if (!d || !d.turn || d.turn.team !== team) return;
+    var res = E.drawPick(d, team, pos, S.teams, rndFn()); if (res.event.type === 'error') return;
+    var nd = res.draw, seq = d.turn.seq + 1;
+    if (res.event.type === 'conflict') nd.turn = { team: team, seq: seq };
+    else { var nt = nextTeam(nd); nd.turn = nt ? { team: nt, seq: seq } : null; }
+    UI.sent = null; save('draw', nd); toast(evText(res.event), res.event.type === 'conflict');
+  }
+  function rndFn() { try { var a = new Uint32Array(1); return function () { crypto.getRandomValues(a); return a[0] / 4294967296; }; } catch (e) { return Math.random; } }
+
   /* ---------- scorer ---------- */
   function viewScoring() {
     if (gated()) return '<h2>Scorer console</h2>' + loginCard();
@@ -340,8 +458,9 @@
     if (st.inn === 2 && !st.s2.balls.length) h += '<div class="card"><b>Innings 1 complete: ' + esc(scoreStr(st.s1)) + '.</b> Target ' + st.target + '. Choose the openers and bowler to start the chase.</div>';
     var outIds = {}; Object.keys(cur.batters).forEach(function (id) { if (cur.batters[id].out) outIds[id] = 1; });
     var batOpts = batXI.filter(function (p) { return !outIds[p.id]; });
-    var bowlOpts = bowlXI;
-    h += '<div class="card"><div class="row"><div><label>Striker</label><select id="selS">' + opt(batOpts.filter(function (p) { return p.id !== n; }), s, 'Select') + '</select></div><div><label>Non-striker</label><select id="selN">' + opt(batOpts.filter(function (p) { return p.id !== s; }), n, 'Select') + '</select></div></div><label>Bowler</label><select id="selB">' + opt(bowlOpts, bw, 'Select bowler') + '</select>';
+    var prevB = prevOverBowler(cur);
+    var bowlOpts = bowlXI.filter(function (p) { return p.id !== prevB; });
+    h += '<div class="card"><div class="row"><div><label>Striker</label><select id="selS">' + opt(batOpts.filter(function (p) { return p.id !== n; }), s, 'Select') + '</select></div><div><label>Non-striker</label><select id="selN">' + opt(batOpts.filter(function (p) { return p.id !== s; }), n, 'Select') + '</select></div></div><label>Bowler (a different bowler from the last over)</label><select id="selB">' + opt(bowlOpts, bw, 'Select bowler') + '</select>';
     var ex = UI.ex;
     var hint = ex === 'wd' ? 'Wide: tap extra runs run (0 for a plain wide)' : ex === 'nb' ? 'No-ball: tap runs off the bat' : ex === 'b' ? 'Bye: tap runs' : ex === 'lb' ? 'Leg bye: tap runs' : 'Tap runs scored';
     h += '<p class="muted" style="margin-top:10px">' + hint + '</p><div class="pad">';
@@ -352,6 +471,11 @@
     if (cur.balls.length) h += '<div class="card"><h3>Batters</h3><table><tr><th>Batter</th><th class="n">R</th><th class="n">B</th></tr>' + cur.order.filter(function (id) { return !cur.batters[id].out; }).map(function (id) { var b = cur.batters[id]; return '<tr><td>' + esc(pname(id)) + '</td><td class="n">' + b.runs + '</td><td class="n">' + b.balls + '</td></tr>'; }).join('') + '</table></div>';
     if (UI.modal === 'wicket') h += wicketModal(m, st, d, s, n, bowlXI, bw);
     return h;
+  }
+  function prevOverBowler(cur) {
+    if (!cur.legal || cur.legal % E.BPO !== 0) return null;
+    for (var i = cur.balls.length - 1; i >= 0; i--) if (E.isLegal(cur.balls[i])) return cur.balls[i].bw;
+    return null;
   }
   function wicketModal(m, st, d, s, n, bowlXI, bw) {
     var kinds = UI.ex === 'nb' ? ['runout'] : UI.ex === 'wd' ? ['stumped', 'runout', 'hitwicket'] : ['bowled', 'caught', 'stumped', 'runout', 'hitwicket'];
@@ -367,6 +491,8 @@
     var st = mstate(m), d = defaults(m, st);
     var s = $('#selS').value, n = $('#selN').value, bw = $('#selB').value;
     if (!s || !n || !bw) { toast('Select striker, non-striker and bowler first', true); return; }
+    var curS = st.inn === 1 ? st.s1 : st.s2;
+    if (prevOverBowler(curS) === bw) { toast('The same bowler cannot bowl two overs in a row. Choose another bowler.', true); return; }
     var b = { i: (m.balls || []).length, inn: st.inn, s: s, n: n, bw: bw, bat: 0, ex: UI.ex || null, exr: 0, t: Date.now() };
     var r = extra.r || 0;
     if (!b.ex) b.bat = r; else if (b.ex === 'nb') b.bat = r; else b.exr = r;
@@ -439,6 +565,44 @@
     var a = el.getAttribute('data-act'), m = UI.scoreMatch && S.matches[UI.scoreMatch];
     if (a === 'login') { firebase.auth().signInWithEmailAndPassword($('#liEmail').value.trim(), $('#liPass').value).catch(function () { toast('Wrong email or password', true); }); return; }
     if (a === 'logout') { firebase.auth().signOut(); return; }
+    if (a === 'drawStart') { save('draw', newDraw(false)); toast('Draw started'); return; }
+    if (a === 'capJoin') {
+      var ct = $('#capTeam').value, cc = $('#capCode').value.trim();
+      if (!ct || cc.length < 4) { toast('Choose your team and type your 4 digit code', true); return; }
+      var au = firebase.auth(), go = au.currentUser ? Promise.resolve() : au.signInAnonymously();
+      go.then(function () { UI.captain = { team: ct, code: cc }; try { localStorage.setItem('ccpl-cap', JSON.stringify(UI.captain)); } catch (x) { } schedule(true); }).catch(function () { toast('Could not connect. Check your internet.', true); });
+      return;
+    }
+    if (a === 'capLeave') { UI.captain = null; try { localStorage.removeItem('ccpl-cap'); } catch (x) { } schedule(true); e.preventDefault(); return; }
+    if (a === 'chit') {
+      var d0 = S.draw, pos = +el.getAttribute('data-pos'); if (!d0 || !d0.turn) return;
+      if (capTurn(d0)) {
+        UI.sent = d0.turn.seq; schedule(true);
+        db.doc('picks/' + UI.captain.team).set({ code: UI.captain.code, pos: pos, seq: d0.turn.seq, t: Date.now() }).catch(function () { UI.sent = null; schedule(true); toast('Your pick was refused. Check your code.', true); });
+        return;
+      }
+      if (canDraw()) hostApply(d0.turn.team, pos);
+      return;
+    }
+    if (a === 'auto') {
+      var d1 = S.draw; if (!d1 || !d1.turn) return;
+      var av = d1.chits.map(function (v, i) { return v != null ? i : -1; }).filter(function (i) { return i >= 0; });
+      if (av.length) hostApply(d1.turn.team, av[Math.floor(rndFn()() * av.length)]); return;
+    }
+    if (a === 'drawUndo') {
+      if (!UI.undoArm) { UI.undoArm = true; schedule(true); setTimeout(function () { UI.undoArm = false; schedule(true); }, 4000); return; }
+      UI.undoArm = false; var ud = E.drawUndo(S.draw), un = nextTeam(ud); ud.turn = un ? { team: un, seq: (S.draw.turn ? S.draw.turn.seq : 0) + 1 } : null; save('draw', ud); return;
+    }
+    if (a === 'drawReset') {
+      if (!UI.resetArm) { UI.resetArm = true; schedule(true); setTimeout(function () { UI.resetArm = false; schedule(true); }, 4000); return; }
+      UI.resetArm = false; save('draw', newDraw(true)); return;
+    }
+    if (a === 'drawApply') {
+      var lm = matchList().filter(function (x) { return x.stage === 'League'; });
+      if (lm.some(function (x) { return x.status !== 'upcoming'; })) { toast('A league match has already started, so the fixtures cannot change', true); return; }
+      lm.forEach(function (x, i) { var p = LEAGUE[i], n2 = clone(x); n2.teamA = slotTeam(S.draw, p[0]); n2.teamB = slotTeam(S.draw, p[1]); n2.round = Math.floor(i / 5) + 1; save('match', n2); });
+      var dd = clone(S.draw); dd.applied = true; dd.turn = null; save('draw', dd); toast('Draw locked and fixtures created'); return;
+    }
     if (a === 'open') { UI.openMatch = el.getAttribute('data-id') || null; if (location.hash !== '#matches') location.hash = 'matches'; else schedule(true); e.preventDefault(); return; }
     if (a === 'scoreThis') { UI.scoreMatch = el.getAttribute('data-id'); UI.sel = null; UI.ex = null; if (location.hash !== '#scoring') location.hash = 'scoring'; else schedule(true); e.preventDefault(); return; }
     if (a === 'pick') { var v = $('#pickMatch').value; if (v) { UI.scoreMatch = v; UI.sel = null; UI.ex = null; schedule(true); } return; }
@@ -497,7 +661,7 @@
     if (f) draft(k).players[+el.getAttribute('data-i')][f] = el.value;
     else if (dr) draft(k)[dr] = el.value;
   }
-  function onChange(e) { if (e.target.id === 'selS' || e.target.id === 'selN' || e.target.id === 'selB') { keepSel(); schedule(true); } }
+  function onChange(e) { if (e.target.id === 'drawTeam') { UI.drawTeam = e.target.value; return; } if (e.target.id === 'selS' || e.target.id === 'selN' || e.target.id === 'selB') { keepSel(); schedule(true); } }
 
   /* ---------- render loop ---------- */
   var pending = false;
@@ -514,7 +678,7 @@
       var empty = !Object.keys(S.matches).length;
       var v = UI.route;
       if (empty && v !== 'admin') h = '<div class="card"><h2>CCPL is almost ready</h2><p class="muted">The teams and fixtures have not been set up yet. The organiser can do this in <a href="#admin">Admin</a>.</p></div>';
-      else h = v === 'live' ? viewLive() : v === 'matches' ? viewMatches() : v === 'table' ? viewTable() : v === 'stats' ? viewStats() : v === 'teams' ? viewTeams() : v === 'scoring' ? viewScoring() : viewAdmin();
+      else h = v === 'live' ? viewLive() : v === 'matches' ? viewMatches() : v === 'table' ? viewTable() : v === 'draw' ? viewDraw() : v === 'stats' ? viewStats() : v === 'teams' ? viewTeams() : v === 'scoring' ? viewScoring() : viewAdmin();
     }
     var y = window.scrollY; app.innerHTML = h; window.scrollTo(0, y);
   }
@@ -524,6 +688,7 @@
   document.addEventListener('change', onChange);
   document.addEventListener('input', onInput);
   document.addEventListener('change', onInput);
-  window.CCPLApp = { S: S, UI: UI, E: E };
+  window.CCPLApp = { S: S, UI: UI, E: E, viewDraw: function () { return viewDraw(); }, hostApply: hostApply };
+  try { UI.captain = JSON.parse(localStorage.getItem('ccpl-cap') || 'null'); } catch (x) { }
   route(); connect();
 })();
