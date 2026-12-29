@@ -163,7 +163,7 @@
   function plist(team, ids) { var all = allPlayers(); return (ids || (T(team).players || []).map(function (p) { return p.id; })).map(function (id) { return all[id] || { id: id, name: id }; }); }
 
   /* ---------- views ---------- */
-  var ROUTES = [['live', 'Live'], ['matches', 'Matches'], ['table', 'Points table'], ['draw', 'Team draw'], ['stats', 'Awards & stats'], ['players', 'Players'], ['teams', 'Teams'], ['scoring', 'Scorer'], ['admin', 'Admin']];
+  var ROUTES = [['live', 'Live'], ['matches', 'Matches'], ['table', 'Points table'], ['bracket', 'Schedule'], ['draw', 'Team draw'], ['stats', 'Awards & stats'], ['players', 'Players'], ['teams', 'Teams'], ['scoring', 'Scorer'], ['admin', 'Admin']];
   function renderNav() { $('#nav').innerHTML = ROUTES.map(function (r) { return '<a href="#' + r[0] + '" class="' + (UI.route === r[0] ? 'on' : '') + '">' + r[1] + '</a>'; }).join(''); }
   function renderStream() {
     var c = S.config || {}, url = /^https:\/\//.test(c.streamUrl || '') ? c.streamUrl : '';
@@ -351,6 +351,102 @@
   function chitsHtml(d, enabled) {
     return '<div class="chits">' + d.chits.map(function (v, i) { return v == null ? '<button class="chit used" disabled>✓</button>' : '<button class="chit" data-act="chit" data-pos="' + i + '"' + (enabled ? '' : ' disabled') + '>?</button>'; }).join('') + '</div>';
   }
+
+  function leagueFixturesHtml(d) {
+    function side(t, n) { return t ? '<b>' + esc(tname(t)) + '</b>' + (T(t).college ? ' <span class="muted" style="font-size:12px;font-weight:400">(' + esc(T(t).college) + ')</span>' : '') : '<span class="muted">Place ' + n + '</span>'; }
+    var rows = matchList().map(function (m) {
+      var title, stage;
+      if (m.stage === 'League') {
+        var pr = LEAGUE[(m.no || 1) - 1] || [0, 0];
+        var a = d ? slotTeam(d, pr[0]) : null, b = d ? slotTeam(d, pr[1]) : null;
+        title = side(a, pr[0]) + ' <span class="muted" style="font-weight:400">v</span> ' + side(b, pr[1]);
+        stage = 'League · Round ' + (m.round || Math.ceil(m.no / 5));
+      } else { title = '<b>' + esc(m.rule || 'TBC') + '</b>'; stage = m.stage; }
+      return '<tr><td><a href="#matches" data-act="open" data-id="' + esc(m.id) + '">' + esc(m.id) + '</a></td><td class="nw">' + esc(m.slot) + '</td><td>' + title + '</td><td>' + esc(stage) + '</td><td><span class="pill ' + m.status + '">' + esc(m.status) + '</span></td></tr>';
+    }).join('');
+    return '<div class="card scroll"><h3>All 23 matches</h3><p class="muted">Saturday 6 February 2027 · first ball 07:00 · one ground. Team names fill in as the draw is made. Quarter-finals use the final league places.</p><table><tr><th>#</th><th>Start</th><th>Match</th><th>Stage</th><th>Status</th></tr>' + rows + '</table><p class="muted">Matches run from 07:00 to about 04:00 the next morning, under floodlights after sunset.</p></div>';
+  }
+
+  // ---- Tournament schedule: knockout bracket (SVG) ----
+  function viewBracket() {
+    var M = S.matches, W = 1000, H = 560;
+    function ph(rule, i) { var p = String(rule || '').split(' v '); return p[i] || 'TBC'; }
+    function ko(id) {
+      var m = M[id]; if (!m) return { a: 'TBC', b: 'TBC', wa: false, wb: false, m: {} };
+      var r = resolved(m), win = winnerOf(id);
+      return { m: m, a: r ? tname(r.a) : ph(m.rule, 0), b: r ? tname(r.b) : ph(m.rule, 1), wa: !!(r && win && win === r.a), wb: !!(r && win && win === r.b), ra: !!r };
+    }
+    var q1 = ko('M16'), q2 = ko('M17'), q3 = ko('M18'), q4 = ko('M19'), s1 = ko('M20'), s2 = ko('M21'), tp = ko('M22'), fn = ko('M23');
+    var svg = '', PW = 145, PH = 28;
+    function pill(x, y, text, o) {
+      o = o || {}; var left = o.side !== 'R', w = o.w || PW;
+      var capX = left ? x : x + w - 14;
+      return '<g><rect x="' + x + '" y="' + y + '" width="' + w + '" height="' + PH + '" rx="14" fill="' + (o.win ? '#F58220' : '#1d3f7a') + '" stroke="' + (o.win ? '#ffd29a' : '#4f78b8') + '" stroke-width="1.5"/>' +
+        '<rect x="' + capX + '" y="' + y + '" width="14" height="' + PH + '" rx="7" fill="' + (o.win ? '#fff3e0' : '#2eb872') + '"/>' +
+        '<text x="' + (x + w / 2 + (left ? 6 : -6)) + '" y="' + (y + 18.5) + '" text-anchor="middle" font-size="12.5" font-weight="700" fill="' + (o.win ? '#0B1F3F' : '#fff') + '" style="font-family:Poppins,Segoe UI,sans-serif">' + esc(text) + '</text></g>';
+    }
+    function line(x1, y1, x2, y2) { return '<path d="M' + x1 + ' ' + y1 + ' L' + x2 + ' ' + y2 + '" stroke="#86a3d6" stroke-width="1.6" fill="none"/>'; }
+    function elbow(xa, ya, xb, yb, xm) { return '<path d="M' + xa + ' ' + ya + ' H' + xm + ' V' + yb + ' H' + xb + '" stroke="#86a3d6" stroke-width="1.6" fill="none"/>'; }
+    function lab(x, y, t, anchor) { return '<text x="' + x + '" y="' + y + '" font-size="10.5" fill="#9fb6dd" text-anchor="' + (anchor || 'start') + '" style="font-family:Poppins,Segoe UI,sans-serif">' + esc(t) + '</text>'; }
+    var yA = 100, yB = 150, yC = 270, yD = 320, c = PH / 2;
+    var m1 = (yA + yB) / 2 + c, m2 = (yC + yD) / 2 + c, fy = (m1 + m2) / 2;
+    // left: QF1, QF2 -> SF1
+    var xL0 = 15, xL1 = 200, xLF = 370, xR0 = 840, xR1 = 655, xRF = 505, FW = 125;
+    svg += lab(xL0, yA - 8, 'M16 · Quarter-final 1 · ' + startAt(q1.m)) + pill(xL0, yA, q1.a, { win: q1.wa }) + pill(xL0, yB, q1.b, { win: q1.wb }) + elbow(xL0 + PW, yA + c, xL1, m1, xL0 + PW + 20) + line(xL0 + PW, yB + c, xL0 + PW + 20, yB + c) + elbow(xL0 + PW, yB + c, xL1, m1, xL0 + PW + 20);
+    svg += lab(xL0, yC - 8, 'M17 · Quarter-final 2 · ' + startAt(q2.m)) + pill(xL0, yC, q2.a, { win: q2.wa }) + pill(xL0, yD, q2.b, { win: q2.wb }) + elbow(xL0 + PW, yC + c, xL1, m2, xL0 + PW + 20) + elbow(xL0 + PW, yD + c, xL1, m2, xL0 + PW + 20);
+    // SF1 slots (QF winners) and finalist
+    var sf1a = winnerOf('M16') ? tname(winnerOf('M16')) : 'Winner QF1', sf1b = winnerOf('M17') ? tname(winnerOf('M17')) : 'Winner QF2';
+    svg += pill(xL1, m1 - c, sf1a, { win: s1.wa }) + pill(xL1, m2 - c, sf1b, { win: s1.wb }) + elbow(xL1 + PW, m1, xLF, fy, xL1 + PW + 12) + elbow(xL1 + PW, m2, xLF, fy, xL1 + PW + 12);
+    svg += lab(xL1, m1 - c - 8, 'M20 · Semi-final 1 · ' + startAt(s1.m));
+    var fa = winnerOf('M20') ? tname(winnerOf('M20')) : 'Winner SF1', fb = winnerOf('M21') ? tname(winnerOf('M21')) : 'Winner SF2';
+    var champ = winnerOf('M23');
+    svg += pill(xLF, fy - c, fa, { w: FW, win: fn.wa }) + pill(xRF, fy - c, fb, { w: FW, side: 'R', win: fn.wb });
+    // right: QF3, QF4 -> SF2 (mirrored)
+    svg += lab(xR0 + PW, yA - 8, 'M18 · Quarter-final 3 · ' + startAt(q3.m), 'end') + pill(xR0, yA, q3.a, { side: 'R', win: q3.wa }) + pill(xR0, yB, q3.b, { side: 'R', win: q3.wb }) + elbow(xR0, yA + c, xR1 + PW, m1, xR0 - 20) + elbow(xR0, yB + c, xR1 + PW, m1, xR0 - 20);
+    svg += lab(xR0 + PW, yC - 8, 'M19 · Quarter-final 4 · ' + startAt(q4.m), 'end') + pill(xR0, yC, q4.a, { side: 'R', win: q4.wa }) + pill(xR0, yD, q4.b, { side: 'R', win: q4.wb }) + elbow(xR0, yC + c, xR1 + PW, m2, xR0 - 20) + elbow(xR0, yD + c, xR1 + PW, m2, xR0 - 20);
+    var sf2a = winnerOf('M18') ? tname(winnerOf('M18')) : 'Winner QF3', sf2b = winnerOf('M19') ? tname(winnerOf('M19')) : 'Winner QF4';
+    svg += pill(xR1, m1 - c, sf2a, { side: 'R', win: s2.wa }) + pill(xR1, m2 - c, sf2b, { side: 'R', win: s2.wb }) + elbow(xR1, m1, xRF + FW, fy, xR1 - 12) + elbow(xR1, m2, xRF + FW, fy, xR1 - 12);
+    svg += lab(xR1 + PW, m1 - c - 8, 'M21 · Semi-final 2 · ' + startAt(s2.m), 'end');
+    // trophy
+    svg += '<g transform="translate(500 122)"><path d="M-34 -52 H34 V-20 C34 6 18 20 0 22 C-18 20 -34 6 -34 -20 Z" fill="#F5B400" stroke="#9A6A00" stroke-width="2"/><path d="M-34 -44 C-58 -44 -58 -8 -30 -2 M34 -44 C58 -44 58 -8 30 -2" fill="none" stroke="#F5B400" stroke-width="6"/><rect x="-6" y="22" width="12" height="18" fill="#F5B400"/><rect x="-26" y="40" width="52" height="10" rx="3" fill="#9A6A00"/><path d="M-12 -40 v22 M0 -40 v28" stroke="#fff6d6" stroke-width="3" opacity=".6"/></g>';
+    svg += lab(500, fy + c + 22, 'M23 · FINAL · ' + startAt(fn.m), 'middle');
+    // champion box
+    svg += '<rect x="420" y="' + (fy + 48) + '" width="160" height="44" rx="22" fill="#F5B400" stroke="#ffe08a" stroke-width="2"/><text x="500" y="' + (fy + 66) + '" text-anchor="middle" font-size="11" font-weight="700" fill="#5a3b00" style="font-family:Poppins,Segoe UI,sans-serif">' + (champ ? 'CHAMPION' : '') + '</text><text x="500" y="' + (fy + (champ ? 84 : 76)) + '" text-anchor="middle" font-size="' + (champ ? 16 : 20) + '" font-weight="800" fill="#0B1F3F" font-style="' + (champ ? 'normal' : 'italic') + '" style="font-family:Poppins,Segoe UI,sans-serif">' + esc(champ ? tname(champ) : 'CHAMPION') + '</text>';
+    // third place
+    svg += lab(500, fy + 118, 'M22 · Third place · ' + startAt(tp.m), 'middle') + pill(350, fy + 124, tp.a, { w: 140, win: tp.wa }) + pill(510, fy + 124, tp.b, { w: 140, side: 'R', win: tp.wb });
+    // college boxes
+    var pts = {}; table().forEach(function (r) { pts[r.id] = r; });
+    var cols = {}; Object.keys(S.teams).sort().forEach(function (id) { var c2 = T(id).college || 'No college'; (cols[c2] = cols[c2] || []).push(id); });
+    var names = Object.keys(cols), bw = 176, gap = 12, x0 = (W - (names.length * bw + (names.length - 1) * gap)) / 2, by = 430;
+    names.forEach(function (n, i) {
+      var x = x0 + i * (bw + gap);
+      svg += '<rect x="' + x + '" y="' + by + '" width="' + bw + '" height="' + (30 + cols[n].length * 22) + '" rx="8" fill="#13305e" stroke="#2d5aa3"/><path d="M' + x + ' ' + (by + 8) + ' a8 8 0 0 1 8 -8 h' + (bw - 16) + ' a8 8 0 0 1 8 8 v16 h-' + bw + ' z" fill="#F5B400"/><text x="' + (x + bw / 2) + '" y="' + (by + 17) + '" text-anchor="middle" font-size="12.5" font-weight="800" fill="#0B1F3F" style="font-family:Poppins,Segoe UI,sans-serif">' + esc(n) + '</text>';
+      cols[n].forEach(function (id, k) { var r = pts[id]; svg += '<text x="' + (x + 12) + '" y="' + (by + 42 + k * 22) + '" font-size="12" fill="#fff" style="font-family:Poppins,Segoe UI,sans-serif">' + esc(tname(id)) + '</text><text x="' + (x + bw - 12) + '" y="' + (by + 42 + k * 22) + '" font-size="11.5" text-anchor="end" fill="#9fb6dd" style="font-family:Poppins,Segoe UI,sans-serif">' + (r ? r.pts + ' pts' : '') + '</text>'; });
+    });
+    // ---- league stage: 3 rounds x 5 matches ----
+    var LH = 100 + 5 * 98 + 16, ls = '';
+    var d0 = S.draw;
+    for (var rd = 0; rd < 3; rd++) {
+      var cx = 18 + rd * 328;
+      ls += '<rect x="' + cx + '" y="62" width="310" height="' + (LH - 70) + '" rx="12" fill="#13305e" fill-opacity=".55" stroke="#2d5aa3"/><path d="M' + cx + ' 74 a12 12 0 0 1 12 -12 h286 a12 12 0 0 1 12 12 v18 h-310 z" fill="#F5B400"/><text x="' + (cx + 155) + '" y="82" text-anchor="middle" font-size="13.5" font-weight="800" fill="#0B1F3F" style="font-family:Poppins,Segoe UI,sans-serif">ROUND ' + (rd + 1) + (rd === 0 ? ' · same-college teams do not meet' : '') + '</text>';
+      for (var k = 0; k < 5; k++) {
+        var no = rd * 5 + k + 1, id = 'M' + (no < 10 ? '0' : '') + no, m = M[id] || {}, pr = LEAGUE[no - 1] || [0, 0];
+        var ta = m.teamA || (d0 ? slotTeam(d0, pr[0]) : null), tb = m.teamB || (d0 ? slotTeam(d0, pr[1]) : null);
+        var win = m.status === 'done' && m.result && m.result.winner, y0 = 100 + k * 98;
+        ls += lab(cx + 14, y0 + 4, id + ' · ' + startAt(m) + (m.status === 'live' ? ' · LIVE' : ''));
+        ls += pill(cx + 14, y0 + 10, ta ? tname(ta) : 'Place ' + pr[0], { w: 282, win: !!(win && win === ta) }) + pill(cx + 14, y0 + 44, tb ? tname(tb) : 'Place ' + pr[1], { w: 282, win: !!(win && win === tb) });
+        ls += '<text x="' + (cx + 155) + '" y="' + (y0 + 40) + '" text-anchor="middle" font-size="9" font-weight="700" fill="#9fb6dd" style="font-family:Poppins,Segoe UI,sans-serif">v</text>';
+        if (m.status === 'done') ls += lab(cx + 14, y0 + 86, resText(m.result), 'start');
+      }
+    }
+    var leagueSvg = '<svg viewBox="0 0 1000 ' + LH + '" style="width:100%;display:block" role="img" aria-label="League stage schedule"><rect width="1000" height="' + LH + '" fill="#0B1F3F"/><rect width="1000" height="' + LH + '" fill="url(#bgp)"/>' +
+      '<text x="500" y="40" text-anchor="middle" font-size="34" fill="#fff" style="font-family:Oswald,Impact,sans-serif;letter-spacing:1px">CCPL <tspan fill="#F5B400" font-weight="700">LEAGUE STAGE</tspan></text>' + ls + '</svg>';
+    var h = '<h2>Tournament schedule · all 23 matches</h2><div class="card" style="padding:0;overflow:hidden;background:#0B1F3F"><svg width="0" height="0" style="position:absolute"><defs><pattern id="bgp" width="60" height="60" patternUnits="userSpaceOnUse" patternTransform="rotate(30)"><path d="M0 0 L60 0 M0 0 L0 60" stroke="#ffffff" stroke-opacity=".035"/></pattern></defs></svg>' + leagueSvg + '<svg viewBox="0 0 ' + W + ' ' + H + '" style="width:100%;display:block" role="img" aria-label="Knockout bracket">' +
+      '<defs><pattern id="bgp" width="60" height="60" patternUnits="userSpaceOnUse" patternTransform="rotate(30)"><path d="M0 0 L60 0 M0 0 L0 60" stroke="#ffffff" stroke-opacity=".035"/></pattern></defs><rect width="' + W + '" height="' + H + '" fill="#0B1F3F"/><rect width="' + W + '" height="' + H + '" fill="url(#bgp)"/>' +
+      '<text x="500" y="44" text-anchor="middle" font-size="34" fill="#fff" style="font-family:Oswald,Impact,sans-serif;letter-spacing:1px">CCPL <tspan fill="#F5B400" font-weight="700">KNOCKOUTS</tspan></text>' + svg + '</svg></div>' +
+      '<p class="muted">' + (leagueDone() ? 'The top 8 teams from the league table play the quarter-finals (1st v 8th, 4th v 5th, 2nd v 7th, 3rd v 6th).' : 'League names fill in as the draw is made. Quarter-final teams appear when all 15 league matches are finished: the top 8 reach the quarter-finals. Orange pill = match winner.') + '</p>';
+    return h;
+  }
   function viewDraw() {
     var d = S.draw, ids = Object.keys(S.teams).sort(), errs = E.drawValidate(S.teams), host = canDraw();
     var h = '<h2>Team draw</h2><p class="muted">Each captain picks a chit from their own phone. The number is the team\'s place in the fixtures. Two teams from the same University College cannot meet in round 1.</p>';
@@ -358,7 +454,7 @@
       h += '<div class="card"><h3>Before the draw</h3>' + (errs.length ? '<p><b>Fix these first (Admin):</b></p>' + errs.map(function (x) { return '<div class="leader">' + esc(x) + '</div>'; }).join('') : '<p>All 10 teams are ready: 5 colleges with 2 teams each.</p>');
       if (!host) h += '<p class="muted">The organiser starts the draw. Captains: come back to this page when it starts.</p>';
       else h += '<p style="margin-top:12px"><button class="org" data-act="drawStart"' + (errs.length ? ' disabled' : '') + '>Start the draw</button></p>';
-      return h + '</div>';
+      return h + '</div>' + leagueFixturesHtml(null);
     }
     seeTurn(d);
     var undrawn = ids.filter(function (t) { return !d.slots[t]; }), done = undrawn.length === 0;
@@ -389,7 +485,7 @@
       var a = slotTeam(d, n), b = slotTeam(d, n + 1);
       h += '<div class="leader"><span><b>' + (a ? esc(tname(a)) : 'Place ' + n + ' (waiting)') + '</b><span class="muted">' + (a ? esc(T(a).college) + ' · ' : '') + 'number ' + n + '</span></span><span class="muted">v</span><span style="text-align:right"><b>' + (b ? esc(tname(b)) : 'Place ' + (n + 1) + ' (waiting)') + '</b><span class="muted">' + (b ? esc(T(b).college) + ' · ' : '') + 'number ' + (n + 1) + '</span></span></div>';
     }
-    h += '</div>';
+    h += '</div>' + leagueFixturesHtml(d);
     if (d.order && !done) h += '<div class="card"><h3>Order of captains</h3><p class="muted">' + d.order.map(function (t, i) { return (d.slots[t] ? '✓ ' : (d.turn && d.turn.team === t ? '▶ ' : '')) + (i + 1) + '. ' + esc(tname(t)); }).join(' · ') + '</p></div>';
     if (done) {
       if (d.applied) h += '<div class="card"><b>Draw locked.</b> All 15 league fixtures use this draw. See <a href="#matches">Matches</a>.</div>';
@@ -824,7 +920,7 @@
       var empty = !Object.keys(S.matches).length;
       var v = UI.route;
       if (empty && v !== 'admin') h = '<div class="card"><h2>CCPL is almost ready</h2><p class="muted">The teams and fixtures have not been set up yet. The organiser can do this in <a href="#admin">Admin</a>.</p></div>';
-      else h = v === 'live' ? viewLive() : v === 'matches' ? viewMatches() : v === 'table' ? viewTable() : v === 'draw' ? viewDraw() : v === 'stats' ? viewStats() : v === 'players' ? viewPlayers() : v === 'teams' ? viewTeams() : v === 'scoring' ? viewScoring() : viewAdmin();
+      else h = v === 'live' ? viewLive() : v === 'matches' ? viewMatches() : v === 'table' ? viewTable() : v === 'bracket' ? viewBracket() : v === 'draw' ? viewDraw() : v === 'stats' ? viewStats() : v === 'players' ? viewPlayers() : v === 'teams' ? viewTeams() : v === 'scoring' ? viewScoring() : viewAdmin();
     }
     var y = window.scrollY; app.innerHTML = h; window.scrollTo(0, y);
   }
