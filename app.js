@@ -1022,4 +1022,5 @@
   window.CCPLApp = { S: S, UI: UI, E: E, viewDraw: function () { return viewDraw(); }, hostApply: hostApply, importParse: importParse, viewScoring: function () { return viewScoring(); }, scorecard: function (m) { return scorecard(m); }, table: function () { return viewTable(); }, viewPlayers: function () { return viewPlayers(); }, profile: function (id) { return playerProfile(id); } };
   try { UI.captain = JSON.parse(localStorage.getItem('ccpl-cap') || 'null'); } catch (x) { }
   route(); connect();
+  if (!E.version || E.version < 3) { var bar = document.createElement('div'); bar.style.cssText = 'position:fixed;top:0;left:0;right:0;z-index:99;background:#b3261e;color:#fff;padding:8px 12px;font:600 13px sans-serif;text-align:center'; bar.textContent = 'Old engine.js on this site. Upload the latest engine.js together with app.js, or wide and no-ball marks will be wrong.'; document.body.appendChild(bar); }
 })();

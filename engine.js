@@ -4,14 +4,13 @@
   var isLegal = function (b) { return !!b.nr || (b.ex !== 'wd' && b.ex !== 'nb'); };
   var ballRuns = function (b) {
     var bat = b.bat || 0, x = b.exr || 0;
-    if (b.ex === 'wd') return b.nr ? Math.max(1, x) : 1 + x;
+    if (b.ex === 'wd') return (b.nr ? (b.nm || 1) : 1) + x;
     if (b.ex === 'nb') return (b.nr ? (b.nm || 1) : 1) + bat + x;
     if (b.ex === 'b' || b.ex === 'lb') return x;
     return bat;
   };
   var bowlerConceded = function (b) { return (b.ex === 'b' || b.ex === 'lb') ? 0 : ballRuns(b); };
   var crossRuns = function (b) {
-    if (b.ex === 'wd' && b.nr) return 0;
     if (b.ex === 'wd' || b.ex === 'b' || b.ex === 'lb') return b.exr || 0;
     if (b.ex === 'nb') return (b.bat || 0) + (b.exr || 0);
     return b.bat || 0;
@@ -203,7 +202,7 @@
     return errs;
   }
 
-  var api = { cfgOf: cfgOf, mwOf: mwOf, shuffle: shuffle, siblingOf: siblingOf, partner: partner, drawNew: drawNew, drawPick: drawPick, drawUndo: drawUndo, drawValidate: drawValidate, LEAGUE_SLOTS: LEAGUE_SLOTS, OVERS: OVERS, BPO: BPO, MAXB: MAXB, isLegal: isLegal, ballRuns: ballRuns, bowlerConceded: bowlerConceded,
+  var api = { version: 3, cfgOf: cfgOf, mwOf: mwOf, shuffle: shuffle, siblingOf: siblingOf, partner: partner, drawNew: drawNew, drawPick: drawPick, drawUndo: drawUndo, drawValidate: drawValidate, LEAGUE_SLOTS: LEAGUE_SLOTS, OVERS: OVERS, BPO: BPO, MAXB: MAXB, isLegal: isLegal, ballRuns: ballRuns, bowlerConceded: bowlerConceded,
     summarize: summarize, inningsDone: inningsDone, nextPositions: nextPositions, matchState: matchState,
     computeTable: computeTable, playerStats: playerStats, fmtOvers: fmtOvers, mvpPoints: mvpPoints };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.CCPLEngine = api;
