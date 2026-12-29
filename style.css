@@ -62,3 +62,7 @@ footer.stream small{color:#aebbd6;display:block}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 
 .sep{align-self:center;font-weight:700;font-size:20px;color:var(--mut);padding:0 2px}
+
+.chits{display:grid;grid-template-columns:repeat(5,1fr);gap:10px;margin-top:12px}
+.chit{aspect-ratio:1;font:700 34px/1 Oswald,system-ui,sans-serif;background:var(--orange);color:#1b1100;border-radius:14px;padding:0}
+.chit.used{background:#e6ecf7;color:#8da0c2}

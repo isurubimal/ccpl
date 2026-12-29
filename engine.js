@@ -152,7 +152,51 @@
     return P;
   }
 
-  var api = { OVERS: OVERS, BPO: BPO, MAXB: MAXB, isLegal: isLegal, ballRuns: ballRuns, bowlerConceded: bowlerConceded,
+
+  // ---------- Team draw (chits) ----------
+  var partner = function (s) { return s % 2 === 1 ? s + 1 : s - 1; };
+  function shuffle(a, rnd) { a = a.slice(); rnd = rnd || Math.random; for (var i = a.length - 1; i > 0; i--) { var j = Math.floor(rnd() * (i + 1)); var t = a[i]; a[i] = a[j]; a[j] = t; } return a; }
+  function siblingOf(teams, id) { var c = teams[id] && teams[id].college; if (!c) return null; var k = Object.keys(teams).filter(function (x) { return x !== id && teams[x].college === c; }); return k[0] || null; }
+  function drawNew(rnd) { var n = []; for (var i = 1; i <= 10; i++) n.push(i); return { id: 'draw', chits: shuffle(n, rnd), slots: {}, log: [], stack: [], last: null, applied: false }; }
+  function drawPick(d0, teamId, pos, teams, rnd) {
+    var d = JSON.parse(JSON.stringify(d0)); rnd = rnd || Math.random;
+    var slot = d.chits[pos];
+    if (d.slots[teamId] || !slot) return { draw: d, event: { type: 'error' } };
+    var sib = siblingOf(teams, teamId), sibSlot = sib ? d.slots[sib] : null;
+    var remaining = d.chits.filter(function (x) { return x != null; }).length;
+    var conflict = !!(sibSlot && partner(slot) === sibSlot);
+    var ev;
+    if (conflict && remaining > 1) {
+      var idx = [], vals = []; d.chits.forEach(function (v, i) { if (v != null) { idx.push(i); vals.push(v); } });
+      vals = shuffle(vals, rnd); idx.forEach(function (i, k) { d.chits[i] = vals[k]; });
+      ev = { type: 'conflict', team: teamId, slot: slot, sib: sib };
+    } else {
+      d.stack.push({ chits: d.chits.slice(), slots: JSON.parse(JSON.stringify(d.slots)) });
+      d.chits[pos] = null;
+      if (conflict) {
+        var cands = Object.keys(d.slots).filter(function (t) { return Math.ceil(d.slots[t] / 2) !== Math.ceil(slot / 2); });
+        var y = cands[Math.floor(rnd() * cands.length)], ys = d.slots[y];
+        d.slots[teamId] = ys; d.slots[y] = slot;
+        ev = { type: 'swap', team: teamId, slot: ys, with: y, withSlot: slot };
+      } else { d.slots[teamId] = slot; ev = { type: 'ok', team: teamId, slot: slot }; }
+    }
+    d.last = ev; d.log.push(ev);
+    return { draw: d, event: ev };
+  }
+  function drawUndo(d0) {
+    var d = JSON.parse(JSON.stringify(d0)); if (!d.stack.length) return d;
+    var p = d.stack.pop(); d.chits = p.chits; d.slots = p.slots; d.last = { type: 'undo' }; d.log.push({ type: 'undo' }); return d;
+  }
+  var LEAGUE_SLOTS = [[1, 2], [3, 4], [5, 6], [7, 8], [9, 10], [2, 3], [4, 5], [6, 7], [8, 9], [10, 1], [1, 6], [2, 7], [3, 8], [4, 9], [5, 10]];
+  function drawValidate(teams) {
+    var ids = Object.keys(teams), by = {}, errs = [];
+    if (ids.length !== 10) errs.push('There must be 10 teams (found ' + ids.length + ').');
+    ids.forEach(function (i) { var c = teams[i].college; if (!c) errs.push(teams[i].name + ' has no University College.'); else (by[c] = by[c] || []).push(i); });
+    Object.keys(by).forEach(function (c) { if (by[c].length !== 2) errs.push(c + ' has ' + by[c].length + ' team(s); it needs exactly 2.'); });
+    return errs;
+  }
+
+  var api = { shuffle: shuffle, siblingOf: siblingOf, partner: partner, drawNew: drawNew, drawPick: drawPick, drawUndo: drawUndo, drawValidate: drawValidate, LEAGUE_SLOTS: LEAGUE_SLOTS, OVERS: OVERS, BPO: BPO, MAXB: MAXB, isLegal: isLegal, ballRuns: ballRuns, bowlerConceded: bowlerConceded,
     summarize: summarize, inningsDone: inningsDone, nextPositions: nextPositions, matchState: matchState,
     computeTable: computeTable, playerStats: playerStats, fmtOvers: fmtOvers, mvpPoints: mvpPoints };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.CCPLEngine = api;
